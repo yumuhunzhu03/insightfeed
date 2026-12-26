@@ -1,0 +1,122 @@
+package com.yumu.insightfeed.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yumu.insightfeed.dto.FeedSourceRequest;
+import com.yumu.insightfeed.repository.FeedSourceRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class FeedSourceControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private FeedSourceRepository repository;
+
+    @BeforeEach
+    void cleanUp() {
+        repository.deleteAll();
+    }
+
+    @Test
+    void createThenListAndGet() throws Exception {
+        String body = objectMapper.writeValueAsString(
+                new FeedSourceRequest("Hacker News", "https://hnrss.org/frontpage", "tech", true));
+
+        String response = mockMvc.perform(post("/api/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("Hacker News"))
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andReturn().getResponse().getContentAsString();
+
+        long id = objectMapper.readTree(response).get("id").asLong();
+
+        mockMvc.perform(get("/api/sources"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+
+        mockMvc.perform(get("/api/sources/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.url").value("https://hnrss.org/frontpage"));
+    }
+
+    @Test
+    void createWithInvalidUrlReturns400() throws Exception {
+        String body = objectMapper.writeValueAsString(
+                new FeedSourceRequest("Bad", "not-a-url", "tech", true));
+
+        mockMvc.perform(post("/api/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createDuplicateUrlReturns409() throws Exception {
+        String body = objectMapper.writeValueAsString(
+                new FeedSourceRequest("HN", "https://hnrss.org/frontpage", "tech", true));
+
+        mockMvc.perform(post("/api/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void updateAndDelete() throws Exception {
+        String createBody = objectMapper.writeValueAsString(
+                new FeedSourceRequest("HN", "https://hnrss.org/frontpage", "tech", true));
+        String response = mockMvc.perform(post("/api/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long id = objectMapper.readTree(response).get("id").asLong();
+
+        String updateBody = objectMapper.writeValueAsString(
+                new FeedSourceRequest("Hacker News", "https://hnrss.org/frontpage", "news", false));
+        mockMvc.perform(put("/api/sources/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Hacker News"))
+                .andExpect(jsonPath("$.enabled").value(false));
+
+        mockMvc.perform(delete("/api/sources/{id}", id))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/sources/{id}", id))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void getMissingReturns404() throws Exception {
+        mockMvc.perform(get("/api/sources/{id}", 999999))
+                .andExpect(status().isNotFound());
+    }
+}
