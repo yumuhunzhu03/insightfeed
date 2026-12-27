@@ -1,5 +1,6 @@
 package com.yumu.insightfeed.service;
 
+import com.yumu.insightfeed.config.LlmProperties;
 import com.yumu.insightfeed.dto.FetchResultResponse;
 import com.yumu.insightfeed.model.Article;
 import com.yumu.insightfeed.model.FeedSource;
@@ -48,7 +49,7 @@ class RssFetchServiceTest {
     /** A fetcher stub that serves the sample feed for any URL. */
     private RssFetchService serviceServingSampleFeed() {
         FeedContentFetcher stub = url -> new ClassPathResource("sample-feed.xml").getInputStream();
-        return new RssFetchService(sourceRepository, articleRepository, stub);
+        return new RssFetchService(sourceRepository, articleRepository, stub, disabledSummaryService());
     }
 
     @Test
@@ -101,7 +102,7 @@ class RssFetchServiceTest {
             return new ClassPathResource("sample-feed.xml").getInputStream();
         };
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, countingStub);
+                new RssFetchService(sourceRepository, articleRepository, countingStub, disabledSummaryService());
 
         List<FetchResultResponse> results = service.fetchAllEnabled();
 
@@ -117,7 +118,7 @@ class RssFetchServiceTest {
         FeedContentFetcher brokenStub = url -> new ByteArrayInputStream(
                 "this is not xml".getBytes(StandardCharsets.UTF_8));
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, brokenStub);
+                new RssFetchService(sourceRepository, articleRepository, brokenStub, disabledSummaryService());
 
         FetchResultResponse result = service.fetchSource(source);
 
@@ -132,7 +133,7 @@ class RssFetchServiceTest {
             throw new IOException("Connection timed out");
         };
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, failingStub);
+                new RssFetchService(sourceRepository, articleRepository, failingStub, disabledSummaryService());
 
         FetchResultResponse result = service.fetchSource(source);
 
@@ -147,5 +148,15 @@ class RssFetchServiceTest {
         String b = RssFetchService.contentHash(
                 " https://example.com/AI-AGENTS ", "ai agents get better");
         assertThat(a).isEqualTo(b);
+    }
+
+    /** Enrichment disabled (no API key), so fetch tests stay offline. */
+    private SummaryService disabledSummaryService() {
+        LlmProperties properties = new LlmProperties(
+                true, "", "https://api.deepseek.com", "deepseek-chat", 30_000, true, 20);
+        LlmClient neverCalled = (title, content) -> {
+            throw new AssertionError("LLM must not be called without an API key");
+        };
+        return new SummaryService(articleRepository, neverCalled, properties);
     }
 }
