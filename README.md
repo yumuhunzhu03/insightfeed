@@ -1,5 +1,10 @@
 # InsightFeed
 
+[![CI](https://github.com/yumuhunzhu03/insightfeed/actions/workflows/ci.yml/badge.svg)](https://github.com/yumuhunzhu03/insightfeed/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3-brightgreen)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
 
 > **Status:** RSS fetching, LLM summarization and the daily digest are live — sources are polled hourly (or on demand), entries are parsed with ROME and deduplicated by URL + content hash, and new articles are enriched with an English LLM summary + 3 tags when an API key is configured (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
