@@ -1,0 +1,188 @@
+package com.yumu.insightfeed.service;
+
+import com.rometools.rome.feed.synd.SyndEntry;
+import com.rometools.rome.feed.synd.SyndFeed;
+import com.rometools.rome.io.SyndFeedInput;
+import com.rometools.rome.io.XmlReader;
+import com.yumu.insightfeed.dto.FetchResultResponse;
+import com.yumu.insightfeed.model.Article;
+import com.yumu.insightfeed.model.FeedSource;
+import com.yumu.insightfeed.repository.ArticleRepository;
+import com.yumu.insightfeed.repository.FeedSourceRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Fetches RSS feeds and stores new articles.
+ *
+ * <p>Flow per source: download the feed XML (via {@link FeedContentFetcher},
+ * with timeouts), parse it with ROME, map entries to {@link Article}s and
+ * save the ones we have not seen before. Deduplication checks both the
+ * article URL and a SHA-256 content hash, mirroring the unique constraints
+ * on the article table.
+ *
+ * <p>Deliberately not {@code @Transactional} at the method level: the HTTP
+ * download must not hold a database transaction open, and each article is
+ * saved in its own repository transaction, so one bad entry cannot roll
+ * back the rest of the batch. A failing source is logged and reported in
+ * its {@link FetchResultResponse} instead of aborting the whole run.
+ */
+@Service
+public class RssFetchService {
+
+    private static final Logger log = LoggerFactory.getLogger(RssFetchService.class);
+
+    private final FeedSourceRepository sourceRepository;
+    private final ArticleRepository articleRepository;
+    private final FeedContentFetcher contentFetcher;
+
+    public RssFetchService(FeedSourceRepository sourceRepository,
+                           ArticleRepository articleRepository,
+                           FeedContentFetcher contentFetcher) {
+        this.sourceRepository = sourceRepository;
+        this.articleRepository = articleRepository;
+        this.contentFetcher = contentFetcher;
+    }
+
+    /** Fetches one source by id (manual trigger). 404 if it does not exist. */
+    public FetchResultResponse fetchSource(Long sourceId) {
+        FeedSource source = sourceRepository.findById(sourceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Feed source not found: " + sourceId));
+        return fetchSource(source);
+    }
+
+    /** Fetches every enabled source; disabled sources are skipped entirely. */
+    public List<FetchResultResponse> fetchAllEnabled() {
+        return sourceRepository.findByEnabledTrue().stream()
+                .map(this::fetchSource)
+                .toList();
+    }
+
+    /**
+     * Fetches a single source. Never throws for feed/network problems —
+     * they are returned as an error result so other sources still run.
+     */
+    public FetchResultResponse fetchSource(FeedSource source) {
+        try (InputStream input = contentFetcher.fetch(source.getUrl())) {
+            SyndFeed feed = new SyndFeedInput().build(new XmlReader(input));
+            return storeEntries(source, feed.getEntries());
+        } catch (Exception e) {
+            log.warn("Failed to fetch feed source {} ({}): {}",
+                    source.getId(), source.getUrl(), e.getMessage());
+            return FetchResultResponse.failure(source.getId(), source.getName(),
+                    e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private FetchResultResponse storeEntries(FeedSource source, List<SyndEntry> entries) {
+        int newCount = 0;
+        int skippedCount = 0;
+        // Also dedupe within this batch: a feed can list the same story twice.
+        Set<String> seenUrls = new HashSet<>();
+        Set<String> seenHashes = new HashSet<>();
+
+        for (SyndEntry entry : entries) {
+            Article article = toArticle(source, entry);
+            if (article == null
+                    || !seenUrls.add(article.getUrl())
+                    || !seenHashes.add(article.getContentHash())
+                    || articleRepository.existsByUrl(article.getUrl())
+                    || articleRepository.existsByContentHash(article.getContentHash())) {
+                skippedCount++;
+                continue;
+            }
+            articleRepository.save(article);
+            newCount++;
+        }
+
+        log.info("Fetched source {} ({}): {} entries, {} new, {} skipped",
+                source.getId(), source.getName(), entries.size(), newCount, skippedCount);
+        return FetchResultResponse.success(
+                source.getId(), source.getName(), entries.size(), newCount, skippedCount);
+    }
+
+    /** Maps one feed entry to an Article, or returns null if it is unusable. */
+    private Article toArticle(FeedSource source, SyndEntry entry) {
+        String title = trimToNull(entry.getTitle());
+        String url = trimToNull(entry.getLink());
+        if (title == null || url == null || url.length() > 1024) {
+            return null;
+        }
+        Article article = new Article(source, truncate(title, 512), url, contentHash(url, title));
+        if (entry.getDescription() != null) {
+            article.setContent(cleanText(entry.getDescription().getValue()));
+        }
+        Date published = entry.getPublishedDate() != null
+                ? entry.getPublishedDate() : entry.getUpdatedDate();
+        if (published != null) {
+            article.setPublishedAt(LocalDateTime.ofInstant(
+                    published.toInstant(), ZoneId.systemDefault()));
+        }
+        return article;
+    }
+
+    /**
+     * SHA-256 of the normalized URL + title. Normalizing (trim, lowercase,
+     * collapsed whitespace) means the same story with slightly different
+     * casing or spacing still hashes identically.
+     */
+    static String contentHash(String url, String title) {
+        String normalized = normalize(url) + "\n" + normalize(title);
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(normalized.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            // SHA-256 is guaranteed to exist on every JVM.
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    private static String normalize(String value) {
+        return value.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    /** Strips HTML tags from feed descriptions, keeping plain readable text. */
+    private static String cleanText(String html) {
+        if (html == null) {
+            return null;
+        }
+        String text = html.replaceAll("<[^>]+>", " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return text.isEmpty() ? null : truncate(text, 10_000);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private static String truncate(String value, int maxLength) {
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
+}
