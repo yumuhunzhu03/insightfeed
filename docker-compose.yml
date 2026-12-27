@@ -30,6 +30,7 @@ services:
       LLM_ENABLED: ${LLM_ENABLED:-true}
       LLM_AUTO_ENRICH: ${LLM_AUTO_ENRICH:-true}
       LLM_BATCH_LIMIT: ${LLM_BATCH_LIMIT:-20}
+      DIGEST_TIMEZONE: ${DIGEST_TIMEZONE:-Asia/Shanghai}
     ports:
       - "8080:8080"
     depends_on:
