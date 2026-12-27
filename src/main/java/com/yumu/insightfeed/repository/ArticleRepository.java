@@ -7,6 +7,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
+import java.util.Optional;
+
 public interface ArticleRepository extends JpaRepository<Article, Long> {
 
     boolean existsByUrl(String url);
@@ -29,4 +32,16 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
     Page<Article> search(@Param("keyword") String keyword,
                          @Param("tag") String tag,
                          Pageable pageable);
+
+    /** Articles still waiting for an LLM summary, oldest fetched first. */
+    @Query("""
+            SELECT a FROM Article a
+            WHERE a.aiSummary IS NULL OR a.aiSummary = ''
+            ORDER BY a.fetchedAt ASC, a.id ASC
+            """)
+    List<Article> findMissingSummaries(Pageable pageable);
+
+    /** Article with its source eagerly loaded, for DTO mapping outside a tx. */
+    @Query("SELECT a FROM Article a JOIN FETCH a.source WHERE a.id = :id")
+    Optional<Article> findWithSourceById(@Param("id") Long id);
 }
