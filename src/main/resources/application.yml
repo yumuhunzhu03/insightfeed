@@ -43,3 +43,6 @@ insightfeed:
     connect-timeout-ms: ${FETCH_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${FETCH_READ_TIMEOUT_MS:10000}
     user-agent: "InsightFeed/0.1 (+https://github.com/yumuhunzhu03/insightfeed)"
+  # Daily digest: which timezone defines a digest day / "today"
+  digest:
+    timezone: ${DIGEST_TIMEZONE:Asia/Shanghai}
