@@ -25,6 +25,11 @@ services:
       DB_USERNAME: ${DB_USERNAME:-insightfeed}
       DB_PASSWORD: ${DB_PASSWORD:-insightfeed}
       LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_ENABLED: ${LLM_ENABLED:-true}
+      LLM_AUTO_ENRICH: ${LLM_AUTO_ENRICH:-true}
+      LLM_BATCH_LIMIT: ${LLM_BATCH_LIMIT:-20}
     ports:
       - "8080:8080"
     depends_on:
