@@ -18,7 +18,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] Scheduled RSS fetching with deduplication (URL + content hash), plus manual fetch triggers
 - [ ] LLM-generated summaries and tags (DeepSeek API)
 - [ ] Daily digest endpoint
-- [ ] Minimal web page for browsing articles
+- [x] Minimal web page for browsing articles (search, tag filter, pagination, fetch trigger)
 
 ## Architecture
 
@@ -34,7 +34,7 @@ flowchart LR
     end
     DB[("MySQL")]
     LLM["DeepSeek API"]
-    Client["Client / Swagger UI"]
+    Client["Web page / Swagger UI"]
 
     RSS --> Fetch
     Fetch --> DB
@@ -61,7 +61,7 @@ flowchart LR
 docker compose up --build
 ```
 
-Then open http://localhost:8080/swagger-ui.html
+Then open http://localhost:8080/ for the article page, or http://localhost:8080/swagger-ui.html for the API docs.
 
 ### Option 2: Local dev (H2, no MySQL needed)
 
@@ -71,13 +71,24 @@ Requires JDK 21 and Maven.
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-The dev profile uses an in-memory H2 database and seeds a few default RSS sources. Swagger UI: http://localhost:8080/swagger-ui.html · H2 console: http://localhost:8080/h2-console
+The dev profile uses an in-memory H2 database and seeds a few default RSS sources. Article page: http://localhost:8080/ · Swagger UI: http://localhost:8080/swagger-ui.html · H2 console: http://localhost:8080/h2-console
 
 ### Run tests
 
 ```bash
 mvn test
 ```
+
+## Web UI
+
+A minimal article browsing page is served at http://localhost:8080/ — plain HTML/CSS/vanilla JS from `src/main/resources/static/`, no build step and no external dependencies, so it works offline against the app's own API.
+
+- Article cards with source, date, AI summary (or content excerpt until summarization lands), and clickable tag chips
+- Keyword search, tag filtering, and pagination
+- **Fetch latest** button that triggers `POST /api/sources/fetch-all` and reports new/skipped counts
+- Feed content is treated as untrusted: rendered via `textContent` only, and links are restricted to http/https
+
+<!-- Screenshot placeholder: add docs/screenshot.png of the article page here. -->
 
 ## Configuration
 
@@ -139,7 +150,7 @@ src/main/java/com/yumu/insightfeed
 - [x] Deduplication by URL and content hash
 - [ ] LLM summary + tag generation with retry and rate limiting
 - [ ] Daily digest endpoint
-- [ ] Minimal article browsing page
+- [x] Minimal article browsing page
 - [ ] Redis cache for hot articles (optional)
 
 ## License
