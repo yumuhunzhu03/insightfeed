@@ -1,7 +1,9 @@
 package com.yumu.insightfeed.controller;
 
 import com.yumu.insightfeed.dto.ArticleResponse;
+import com.yumu.insightfeed.dto.EnrichResultResponse;
 import com.yumu.insightfeed.service.ArticleService;
+import com.yumu.insightfeed.service.SummaryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
@@ -10,6 +12,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -20,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ArticleController {
 
     private final ArticleService service;
+    private final SummaryService summaryService;
 
-    public ArticleController(ArticleService service) {
+    public ArticleController(ArticleService service, SummaryService summaryService) {
         this.service = service;
+        this.summaryService = summaryService;
     }
 
     @GetMapping
@@ -39,5 +44,19 @@ public class ArticleController {
     @Operation(summary = "Get an article by id")
     public ArticleResponse get(@PathVariable Long id) {
         return service.get(id);
+    }
+
+    @PostMapping("/enrich")
+    @Operation(summary = "Generate LLM summaries+tags for articles missing them "
+            + "(batch-limited; no-op reporting disabled=true without an API key)")
+    public EnrichResultResponse enrichMissing() {
+        return summaryService.enrichMissing();
+    }
+
+    @PostMapping("/{id}/enrich")
+    @Operation(summary = "Generate the LLM summary+tags for one article "
+            + "(unchanged if already summarized or LLM is disabled)")
+    public ArticleResponse enrich(@PathVariable Long id) {
+        return ArticleResponse.from(summaryService.enrichById(id));
     }
 }
