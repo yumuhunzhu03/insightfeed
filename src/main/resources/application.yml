@@ -29,3 +29,10 @@ insightfeed:
     base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     api-key: ${LLM_API_KEY:}
     model: ${LLM_MODEL:deepseek-chat}
+  # RSS fetching: hourly by default, manual trigger via POST /api/sources/{id}/fetch
+  fetch:
+    scheduling-enabled: ${FETCH_SCHEDULING_ENABLED:true}
+    cron: "${FETCH_CRON:0 0 * * * *}"
+    connect-timeout-ms: ${FETCH_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${FETCH_READ_TIMEOUT_MS:10000}
+    user-agent: "InsightFeed/0.1 (+https://github.com/yumuhunzhu03/insightfeed)"
