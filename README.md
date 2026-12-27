@@ -2,7 +2,7 @@
 
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
 
-> **Status:** RSS fetching and LLM summarization are live — sources are polled hourly (or on demand), entries are parsed with ROME and deduplicated by URL + content hash, and new articles are enriched with an English LLM summary + 3 tags when an API key is configured (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
+> **Status:** RSS fetching, LLM summarization and the daily digest are live — sources are polled hourly (or on demand), entries are parsed with ROME and deduplicated by URL + content hash, and new articles are enriched with an English LLM summary + 3 tags when an API key is configured (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
 
 ## Motivation
 
@@ -17,7 +17,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] Dev profile on in-memory H2 — run locally with no database setup
 - [x] Scheduled RSS fetching with deduplication (URL + content hash), plus manual fetch triggers
 - [x] LLM-generated summaries and tags (DeepSeek / OpenAI-compatible API, batch-limited, optional)
-- [ ] Daily digest endpoint
+- [x] Daily digest endpoint (top articles, tag frequencies, per-source counts)
 - [x] Minimal web page for browsing articles (search, tag filter, pagination, fetch trigger)
 
 ## Architecture
@@ -29,7 +29,7 @@ flowchart LR
     end
     subgraph App["InsightFeed (Spring Boot)"]
         Fetch["Fetch service<br/>(hourly + manual trigger)"]
-        API["REST API<br/>/api/sources · /api/articles"]
+        API["REST API<br/>/api/sources · /api/articles · /api/digest"]
         Summary["LLM summary service<br/>(auto after fetch + manual)"]
     end
     DB[("MySQL")]
@@ -85,10 +85,35 @@ A minimal article browsing page is served at http://localhost:8080/ — plain HT
 
 - Article cards with source, date, AI summary (or content excerpt when no summary yet), and clickable tag chips
 - Keyword search, tag filtering, and pagination
+- **Daily digest** tab: today's top articles, top tags (click to filter) and per-source counts
 - **Fetch latest** button that triggers `POST /api/sources/fetch-all` and reports new/skipped counts
 - Feed content is treated as untrusted: rendered via `textContent` only, and links are restricted to http/https
 
 <!-- Screenshot placeholder: add docs/screenshot.png of the article page here. -->
+
+## Daily Digest
+
+`GET /api/digest/daily` returns one day's reading in a single response: the day's total article count, the top articles, tag frequencies and a per-source breakdown. The web page's **Daily digest** tab renders the same data.
+
+- `date` (optional, `YYYY-MM-DD`) defaults to today; `limit` (optional, default 10, capped at 50) sizes the top list. Tag/source aggregation always covers the whole day, not just the top list.
+- **Day boundaries** follow the configured digest timezone (`DIGEST_TIMEZONE`, default `Asia/Shanghai`): an article belongs to the date it was published in that timezone, `[date 00:00, next day 00:00)`. Articles with no publish date fall back to their fetch time.
+- **Ranking:** articles with an AI summary first (fastest to scan), then most recently published.
+- An empty day is a normal `200` with zero counts and empty lists; a malformed date is a `400`.
+
+```bash
+curl "http://localhost:8080/api/digest/daily?date=2026-12-27&limit=10"
+# {
+#   "date": "2026-12-27",
+#   "totalCount": 42,
+#   "articles": [ { "id": 7, "sourceName": "Hacker News", "title": "...",
+#                   "url": "https://...", "aiSummary": "...",
+#                   "excerpt": "...", "tags": ["ai", "agents"],
+#                   "publishedAt": "...", "fetchedAt": "..." } ],
+#   "topTags": [ { "tag": "ai", "count": 12 }, { "tag": "java", "count": 5 } ],
+#   "sources": [ { "sourceName": "Hacker News", "count": 30 },
+#                { "sourceName": "BBC Technology", "count": 12 } ]
+# }
+```
 
 ## LLM Summaries
 
@@ -125,6 +150,7 @@ Cost controls: articles that already have a summary are never re-sent, each batc
 | `FETCH_SCHEDULING_ENABLED` | `true` | Enable/disable hourly background fetching |
 | `FETCH_CRON` | `0 0 * * * *` | Fetch schedule (Spring cron, default: hourly) |
 | `FETCH_CONNECT_TIMEOUT_MS` / `FETCH_READ_TIMEOUT_MS` | `5000` / `10000` | Feed download timeouts |
+| `DIGEST_TIMEZONE` | `Asia/Shanghai` | Timezone defining digest day boundaries and "today" |
 
 ## API Overview
 
@@ -141,6 +167,7 @@ Cost controls: articles that already have a summary are never re-sent, each batc
 | `GET` | `/api/articles/{id}` | Get an article |
 | `POST` | `/api/articles/enrich` | LLM-summarize articles missing summaries (batch-limited) |
 | `POST` | `/api/articles/{id}/enrich` | LLM-summarize one article |
+| `GET` | `/api/digest/daily?date=&limit=` | Daily digest: top articles, tag frequencies, per-source counts |
 
 Example:
 
@@ -173,7 +200,7 @@ src/main/java/com/yumu/insightfeed
 - [x] RSS fetching service (manual trigger + hourly scheduled fetching)
 - [x] Deduplication by URL and content hash
 - [x] LLM summary + tag generation (structured JSON parsing, batch limit, failure isolation; failed articles retry on the next batch)
-- [ ] Daily digest endpoint
+- [x] Daily digest endpoint (timezone-aware day boundaries, summary-first ranking)
 - [x] Minimal article browsing page
 - [ ] Redis cache for hot articles (optional)
 
