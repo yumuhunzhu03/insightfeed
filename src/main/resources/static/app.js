@@ -15,11 +15,13 @@
 const PAGE_SIZE = 12;
 
 const state = {
+  view: "articles",
   keyword: "",
   tag: "",
   page: 0,
   totalPages: 0,
   loading: false,
+  digestLoading: false,
 };
 
 const listEl = document.getElementById("article-list");
@@ -34,6 +36,19 @@ const keywordInput = document.getElementById("keyword");
 const activeFilterEl = document.getElementById("active-filter");
 const activeTagEl = document.getElementById("active-tag");
 const clearTagBtn = document.getElementById("clear-tag");
+const tabArticlesBtn = document.getElementById("tab-articles");
+const tabDigestBtn = document.getElementById("tab-digest");
+const articlesViewEl = document.getElementById("articles-view");
+const digestViewEl = document.getElementById("digest-view");
+const digestStatusEl = document.getElementById("digest-status");
+const digestSummaryEl = document.getElementById("digest-summary");
+const digestHeadingEl = document.getElementById("digest-heading");
+const digestCountsEl = document.getElementById("digest-counts");
+const digestTagsWrapEl = document.getElementById("digest-tags-wrap");
+const digestTagsEl = document.getElementById("digest-tags");
+const digestSourcesWrapEl = document.getElementById("digest-sources-wrap");
+const digestSourcesEl = document.getElementById("digest-sources");
+const digestListEl = document.getElementById("digest-list");
 
 function safeHttpUrl(raw) {
   try {
@@ -129,6 +144,7 @@ function articleCard(article) {
       chip.addEventListener("click", () => {
         state.tag = tag;
         state.page = 0;
+        showView("articles");
         loadArticles();
       });
       tags.append(chip);
@@ -158,6 +174,105 @@ function renderActiveFilter() {
   } else {
     activeFilterEl.hidden = true;
   }
+}
+
+
+function formatDigestDate(value) {
+  // value is a plain YYYY-MM-DD date; parse as UTC so the displayed day
+  // never shifts with the browser timezone.
+  const parts = String(value || "").split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return value || "";
+  return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+    .toLocaleDateString(undefined, {
+      weekday: "long", year: "numeric", month: "long", day: "numeric",
+      timeZone: "UTC",
+    });
+}
+
+function renderDigest(data) {
+  const articles = Array.isArray(data.articles) ? data.articles : [];
+  const topTags = Array.isArray(data.topTags) ? data.topTags : [];
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+
+  digestHeadingEl.textContent = `Daily digest · ${formatDigestDate(data.date)}`;
+  digestCountsEl.textContent = data.totalCount === 1
+    ? "1 article today"
+    : `${data.totalCount} articles today`;
+
+  digestTagsEl.replaceChildren(...topTags.map(({ tag, count }) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "tag-chip";
+    chip.textContent = `${tag} · ${count}`;
+    chip.title = `Filter by tag: ${tag}`;
+    chip.addEventListener("click", () => {
+      state.tag = tag;
+      state.page = 0;
+      showView("articles");
+      loadArticles();
+    });
+    return chip;
+  }));
+  digestTagsWrapEl.hidden = topTags.length === 0;
+
+  digestSourcesEl.replaceChildren(...sources.map(({ sourceName, count }) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = sourceName;
+    const badge = document.createElement("span");
+    badge.className = "source-count";
+    badge.textContent = String(count);
+    item.append(name, badge);
+    return item;
+  }));
+  digestSourcesWrapEl.hidden = sources.length === 0;
+
+  digestSummaryEl.hidden = false;
+
+  if (articles.length === 0) {
+    digestListEl.replaceChildren(stateBox(
+      "No articles today yet",
+      "Switch to All articles and click “Fetch latest”, or wait for the hourly scheduled fetch."
+    ));
+  } else {
+    digestListEl.replaceChildren(...articles.map(articleCard));
+  }
+}
+
+async function loadDigest() {
+  if (state.digestLoading) return;
+  state.digestLoading = true;
+  digestStatusEl.textContent = "Loading today's digest…";
+  digestStatusEl.classList.remove("status-error");
+  try {
+    const response = await fetch("/api/digest/daily");
+    if (!response.ok) throw new Error(`Request failed (${response.status})`);
+    renderDigest(await response.json());
+    digestStatusEl.textContent = "";
+  } catch (error) {
+    digestSummaryEl.hidden = true;
+    digestListEl.replaceChildren(stateBox(
+      "Could not load the daily digest",
+      "Something went wrong while talking to the API. Check that the server is running, then try again.",
+      true
+    ));
+    digestStatusEl.textContent = `Error: ${error.message}`;
+    digestStatusEl.classList.add("status-error");
+  } finally {
+    state.digestLoading = false;
+  }
+}
+
+function showView(view) {
+  state.view = view;
+  const isDigest = view === "digest";
+  articlesViewEl.hidden = isDigest;
+  digestViewEl.hidden = !isDigest;
+  tabArticlesBtn.classList.toggle("view-tab-active", !isDigest);
+  tabDigestBtn.classList.toggle("view-tab-active", isDigest);
+  tabArticlesBtn.setAttribute("aria-pressed", String(!isDigest));
+  tabDigestBtn.setAttribute("aria-pressed", String(isDigest));
+  if (isDigest) loadDigest();
 }
 
 async function loadArticles() {
@@ -261,5 +376,8 @@ nextBtn.addEventListener("click", () => {
 });
 
 fetchBtn.addEventListener("click", fetchLatest);
+
+tabArticlesBtn.addEventListener("click", () => showView("articles"));
+tabDigestBtn.addEventListener("click", () => showView("digest"));
 
 loadArticles();
