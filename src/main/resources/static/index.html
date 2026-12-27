@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>InsightFeed — AI-powered news aggregation</title>
+  <meta name="description" content="InsightFeed fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1" fill="currentColor"/>
+          </svg>
+        </span>
+        <div>
+          <h1>InsightFeed</h1>
+          <p class="tagline">AI-powered news aggregation — RSS in, deduplicated summaries out.</p>
+        </div>
+      </div>
+      <nav class="header-links">
+        <a href="/swagger-ui.html">API docs</a>
+        <a href="https://github.com/yumuhunzhu03/insightfeed" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="toolbar" aria-label="Article controls">
+      <form id="search-form" class="search-form">
+        <label class="visually-hidden" for="keyword">Search articles</label>
+        <input id="keyword" type="search" placeholder="Search articles by keyword…" autocomplete="off">
+        <button type="submit" class="btn btn-secondary">Search</button>
+      </form>
+      <button id="fetch-btn" type="button" class="btn btn-primary">Fetch latest</button>
+    </section>
+
+    <div id="active-filter" class="active-filter" hidden>
+      <span>Filtered by tag:</span>
+      <span id="active-tag" class="tag-chip tag-chip-active"></span>
+      <button id="clear-tag" type="button" class="btn-link">Clear</button>
+    </div>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="article-list" class="article-grid" aria-label="Articles"></section>
+
+    <nav id="pagination" class="pagination" aria-label="Pagination" hidden>
+      <button id="prev-page" type="button" class="btn btn-secondary">← Previous</button>
+      <span id="page-info" class="page-info"></span>
+      <button id="next-page" type="button" class="btn btn-secondary">Next →</button>
+    </nav>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>InsightFeed · Java 21 + Spring Boot · Articles are fetched hourly from RSS sources and deduplicated by URL + content hash.</p>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
