@@ -2,7 +2,7 @@
 
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
 
-> **Status:** Day 1 skeleton — project structure, data model, feed-source CRUD, and article read APIs are in place. RSS fetching and LLM summarization are the next milestones (see [Roadmap](#roadmap)).
+> **Status:** RSS fetching is live — sources are polled hourly (or on demand), entries are parsed with ROME and deduplicated by URL + content hash before storage. LLM summarization is the next milestone (see [Roadmap](#roadmap)).
 
 ## Motivation
 
@@ -15,7 +15,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] OpenAPI / Swagger UI documentation
 - [x] Docker Compose one-command startup (app + MySQL)
 - [x] Dev profile on in-memory H2 — run locally with no database setup
-- [ ] Scheduled RSS fetching with deduplication (URL + content hash)
+- [x] Scheduled RSS fetching with deduplication (URL + content hash), plus manual fetch triggers
 - [ ] LLM-generated summaries and tags (DeepSeek API)
 - [ ] Daily digest endpoint
 - [ ] Minimal web page for browsing articles
@@ -28,7 +28,7 @@ flowchart LR
         RSS["News / blog feeds"]
     end
     subgraph App["InsightFeed (Spring Boot)"]
-        Fetch["Fetch service<br/>(scheduled, planned)"]
+        Fetch["Fetch service<br/>(hourly + manual trigger)"]
         API["REST API<br/>/api/sources · /api/articles"]
         Summary["LLM summary service<br/>(planned)"]
     end
@@ -89,6 +89,9 @@ mvn test
 | `LLM_API_KEY` | _(empty)_ | DeepSeek API key (used by the upcoming summary service) |
 | `LLM_BASE_URL` | `https://api.deepseek.com` | LLM API base URL |
 | `LLM_MODEL` | `deepseek-chat` | LLM model name |
+| `FETCH_SCHEDULING_ENABLED` | `true` | Enable/disable hourly background fetching |
+| `FETCH_CRON` | `0 0 * * * *` | Fetch schedule (Spring cron, default: hourly) |
+| `FETCH_CONNECT_TIMEOUT_MS` / `FETCH_READ_TIMEOUT_MS` | `5000` / `10000` | Feed download timeouts |
 
 ## API Overview
 
@@ -99,6 +102,8 @@ mvn test
 | `GET` | `/api/sources/{id}` | Get a feed source |
 | `PUT` | `/api/sources/{id}` | Update a feed source |
 | `DELETE` | `/api/sources/{id}` | Delete a feed source |
+| `POST` | `/api/sources/{id}/fetch` | Fetch this source now, store new articles |
+| `POST` | `/api/sources/fetch-all` | Fetch all enabled sources now |
 | `GET` | `/api/articles?keyword=&tag=&page=&size=` | List articles (paged, searchable) |
 | `GET` | `/api/articles/{id}` | Get an article |
 
@@ -108,6 +113,9 @@ Example:
 curl -X POST http://localhost:8080/api/sources \
   -H "Content-Type: application/json" \
   -d '{"name":"Hacker News","url":"https://hnrss.org/frontpage","category":"tech"}'
+
+curl -X POST http://localhost:8080/api/sources/1/fetch
+# {"sourceId":1,"sourceName":"Hacker News","fetchedCount":30,"newCount":12,"skippedCount":18,"error":null}
 
 curl "http://localhost:8080/api/articles?keyword=agent&tag=ai&page=0&size=20"
 ```
@@ -127,8 +135,8 @@ src/main/java/com/yumu/insightfeed
 ## Roadmap
 
 - [x] Day 1: Project skeleton, data model, source CRUD, article read API, Docker, CI
-- [ ] RSS fetching service (manual trigger, then scheduled)
-- [ ] Deduplication by URL and content hash
+- [x] RSS fetching service (manual trigger + hourly scheduled fetching)
+- [x] Deduplication by URL and content hash
 - [ ] LLM summary + tag generation with retry and rate limiting
 - [ ] Daily digest endpoint
 - [ ] Minimal article browsing page
