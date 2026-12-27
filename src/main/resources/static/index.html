@@ -29,6 +29,12 @@
   </header>
 
   <main class="container">
+    <nav class="view-tabs" aria-label="Views">
+      <button id="tab-articles" type="button" class="view-tab view-tab-active" aria-pressed="true">All articles</button>
+      <button id="tab-digest" type="button" class="view-tab" aria-pressed="false">Daily digest</button>
+    </nav>
+
+    <section id="articles-view">
     <section class="toolbar" aria-label="Article controls">
       <form id="search-form" class="search-form">
         <label class="visually-hidden" for="keyword">Search articles</label>
@@ -53,6 +59,24 @@
       <span id="page-info" class="page-info"></span>
       <button id="next-page" type="button" class="btn btn-secondary">Next →</button>
     </nav>
+    </section>
+
+    <section id="digest-view" hidden aria-label="Daily digest">
+      <p id="digest-status" class="status" role="status" aria-live="polite"></p>
+      <div id="digest-summary" class="digest-summary" hidden>
+        <h2 id="digest-heading"></h2>
+        <p id="digest-counts" class="digest-counts"></p>
+        <div id="digest-tags-wrap" hidden>
+          <h3 class="digest-label">Top tags</h3>
+          <div id="digest-tags" class="card-tags"></div>
+        </div>
+        <div id="digest-sources-wrap" hidden>
+          <h3 class="digest-label">By source</h3>
+          <ul id="digest-sources" class="source-breakdown"></ul>
+        </div>
+      </div>
+      <section id="digest-list" class="article-grid" aria-label="Top articles today"></section>
+    </section>
   </main>
 
   <footer class="site-footer">
