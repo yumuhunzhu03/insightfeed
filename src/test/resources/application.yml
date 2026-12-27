@@ -13,3 +13,7 @@ spring:
 insightfeed:
   fetch:
     scheduling-enabled: false
+  llm:
+    # Tests stub the LLM client; never call a real provider.
+    enabled: false
+    api-key: ""
