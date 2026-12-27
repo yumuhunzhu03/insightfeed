@@ -2,7 +2,9 @@ package com.yumu.insightfeed.controller;
 
 import com.yumu.insightfeed.dto.FeedSourceRequest;
 import com.yumu.insightfeed.dto.FeedSourceResponse;
+import com.yumu.insightfeed.dto.FetchResultResponse;
 import com.yumu.insightfeed.service.FeedSourceService;
+import com.yumu.insightfeed.service.RssFetchService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,9 +27,11 @@ import java.util.List;
 public class FeedSourceController {
 
     private final FeedSourceService service;
+    private final RssFetchService fetchService;
 
-    public FeedSourceController(FeedSourceService service) {
+    public FeedSourceController(FeedSourceService service, RssFetchService fetchService) {
         this.service = service;
+        this.fetchService = fetchService;
     }
 
     @GetMapping
@@ -54,6 +58,18 @@ public class FeedSourceController {
     public FeedSourceResponse update(@PathVariable Long id,
                                      @Valid @RequestBody FeedSourceRequest request) {
         return service.update(id, request);
+    }
+
+    @PostMapping("/{id}/fetch")
+    @Operation(summary = "Fetch this source now and store new articles")
+    public FetchResultResponse fetch(@PathVariable Long id) {
+        return fetchService.fetchSource(id);
+    }
+
+    @PostMapping("/fetch-all")
+    @Operation(summary = "Fetch all enabled sources now")
+    public List<FetchResultResponse> fetchAll() {
+        return fetchService.fetchAllEnabled();
     }
 
     @DeleteMapping("/{id}")
