@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,19 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
             ORDER BY a.fetchedAt ASC, a.id ASC
             """)
     List<Article> findMissingSummaries(Pageable pageable);
+
+    /**
+     * Articles whose effective time (publishedAt, falling back to
+     * fetchedAt for undated entries) lies in {@code [start, end)}, with
+     * sources eagerly loaded for digest aggregation / DTO mapping.
+     */
+    @Query("""
+            SELECT a FROM Article a JOIN FETCH a.source
+            WHERE COALESCE(a.publishedAt, a.fetchedAt) >= :start
+              AND COALESCE(a.publishedAt, a.fetchedAt) < :end
+            """)
+    List<Article> findByEffectiveTimeRange(@Param("start") LocalDateTime start,
+                                           @Param("end") LocalDateTime end);
 
     /** Article with its source eagerly loaded, for DTO mapping outside a tx. */
     @Query("SELECT a FROM Article a JOIN FETCH a.source WHERE a.id = :id")
