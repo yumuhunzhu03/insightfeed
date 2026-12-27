@@ -21,6 +21,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -42,6 +43,11 @@ import java.util.Set;
  * saved in its own repository transaction, so one bad entry cannot roll
  * back the rest of the batch. A failing source is logged and reported in
  * its {@link FetchResultResponse} instead of aborting the whole run.
+ *
+ * <p>After storing, newly saved articles are handed to
+ * {@link SummaryService#enrichNewArticles} for LLM summarization. That
+ * step is batch-limited and a no-op without an API key, and it can never
+ * fail the fetch itself.
  */
 @Service
 public class RssFetchService {
@@ -51,13 +57,16 @@ public class RssFetchService {
     private final FeedSourceRepository sourceRepository;
     private final ArticleRepository articleRepository;
     private final FeedContentFetcher contentFetcher;
+    private final SummaryService summaryService;
 
     public RssFetchService(FeedSourceRepository sourceRepository,
                            ArticleRepository articleRepository,
-                           FeedContentFetcher contentFetcher) {
+                           FeedContentFetcher contentFetcher,
+                           SummaryService summaryService) {
         this.sourceRepository = sourceRepository;
         this.articleRepository = articleRepository;
         this.contentFetcher = contentFetcher;
+        this.summaryService = summaryService;
     }
 
     /** Fetches one source by id (manual trigger). 404 if it does not exist. */
@@ -92,8 +101,8 @@ public class RssFetchService {
     }
 
     private FetchResultResponse storeEntries(FeedSource source, List<SyndEntry> entries) {
-        int newCount = 0;
         int skippedCount = 0;
+        List<Article> saved = new ArrayList<>();
         // Also dedupe within this batch: a feed can list the same story twice.
         Set<String> seenUrls = new HashSet<>();
         Set<String> seenHashes = new HashSet<>();
@@ -108,14 +117,23 @@ public class RssFetchService {
                 skippedCount++;
                 continue;
             }
-            articleRepository.save(article);
-            newCount++;
+            saved.add(articleRepository.save(article));
         }
 
         log.info("Fetched source {} ({}): {} entries, {} new, {} skipped",
-                source.getId(), source.getName(), entries.size(), newCount, skippedCount);
+                source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
+        enrichQuietly(saved);
         return FetchResultResponse.success(
-                source.getId(), source.getName(), entries.size(), newCount, skippedCount);
+                source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
+    }
+
+    /** LLM enrichment must never fail a fetch that already stored articles. */
+    private void enrichQuietly(List<Article> saved) {
+        try {
+            summaryService.enrichNewArticles(saved);
+        } catch (RuntimeException e) {
+            log.warn("Post-fetch enrichment failed: {}", e.getMessage());
+        }
     }
 
     /** Maps one feed entry to an Article, or returns null if it is unusable. */
