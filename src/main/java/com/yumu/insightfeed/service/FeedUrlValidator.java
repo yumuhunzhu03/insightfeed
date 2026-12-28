@@ -28,13 +28,8 @@ import java.util.Locale;
  *       redirect targets) can change after a source is stored.</li>
  * </ul>
  *
- * <p>Known limitation: this is a check-then-connect guard. Java's
- * {@code HttpClient} resolves the hostname again when connecting, so a
- * hostile DNS server could in theory answer public during validation
- * and private during connect (DNS-rebinding TOCTOU). Fully closing
- * that requires connecting to the validated address while preserving
- * Host/SNI, which {@code HttpClient} does not expose; it is out of
- * scope here and noted in the README.
+ * <p>Production downloads use PinnedFeedTransport and its resolver snapshot so
+ * a second DNS lookup cannot switch the connection to a private address.
  *
  * <p>{@code insightfeed.fetch.allow-private-addresses=true} skips the
  * address checks (scheme/credential/host checks still apply) for local
@@ -52,8 +47,15 @@ public class FeedUrlValidator {
         InetAddress[] resolve(String host) throws UnknownHostException;
     }
 
+    private static final java.util.concurrent.ExecutorService DNS_POOL =
+            new java.util.concurrent.ThreadPoolExecutor(2, 4, 30, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(8), r -> {
+                        Thread t = new Thread(r, "feed-dns-resolver"); t.setDaemon(true); return t;
+                    }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     private final FetchProperties properties;
     private final HostResolver resolver;
+    @org.springframework.beans.factory.annotation.Value("${insightfeed.fetch.allowed-hosts:}")
+    private String allowedHosts = "";
 
     @Autowired
     public FeedUrlValidator(FetchProperties properties) {
@@ -80,30 +82,46 @@ public class FeedUrlValidator {
 
     /** Full checks for an already-parsed URI (e.g. a redirect target). */
     public URI validateForFetch(URI uri) throws IOException {
+        if (properties.allowPrivateAddresses()) { checkSyntax(uri); checkLiteralAddress(uri.getHost()); }
+        else resolveTarget(uri);
+        return uri;
+    }
+
+    /** Resolve once; the production HTTP transport uses these exact validated addresses. */
+    record ValidatedTarget(URI uri, InetAddress[] addresses) {}
+    ValidatedTarget resolveTarget(URI uri) throws IOException {
         checkSyntax(uri);
         String host = uri.getHost();
-        if (checkLiteralAddress(host)) {
-            return uri; // IP literal: already fully checked, no DNS needed.
-        }
-        if (properties.allowPrivateAddresses()) {
-            return uri;
-        }
+        boolean literal = checkLiteralAddress(host);
         InetAddress[] addresses;
         try {
-            addresses = resolver.resolve(host);
+            addresses = literal ? new InetAddress[]{InetAddress.getByName(normalizeHost(host))}
+                    : resolveWithinDeadline(host);
         } catch (UnknownHostException e) {
-            throw new IOException("Feed host could not be resolved: " + host, e);
+            throw new IOException("Feed host could not be resolved", e);
         }
-        if (addresses == null || addresses.length == 0) {
-            throw new IOException("Feed host could not be resolved: " + host);
-        }
-        for (InetAddress address : addresses) {
-            if (!isPublicAddress(address)) {
-                throw new IOException(
-                        "Feed host resolves to a non-public address: " + host);
+        if (addresses == null || addresses.length == 0)
+            throw new IOException("Feed host could not be resolved");
+        if (!properties.allowPrivateAddresses()) {
+            for (InetAddress address : addresses) {
+                if (!isPublicAddress(address)) throw new IOException("Feed host resolves to a non-public address");
             }
         }
-        return uri;
+        return new ValidatedTarget(uri, addresses.clone());
+    }
+
+    private InetAddress[] resolveWithinDeadline(String host) throws IOException {
+        java.util.concurrent.Future<InetAddress[]> task;
+        try { task = DNS_POOL.submit(() -> resolver.resolve(host)); }
+        catch (java.util.concurrent.RejectedExecutionException busy) {
+            throw new IOException("DNS lookup capacity exhausted");
+        }
+        try { return task.get(properties.connectTimeoutMs(), java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (java.util.concurrent.TimeoutException timeout) { throw new IOException("Feed DNS lookup timed out"); }
+        catch (java.util.concurrent.ExecutionException failed) { throw new IOException("Feed host could not be resolved"); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt(); throw new IOException("Feed DNS lookup interrupted");
+        } finally { task.cancel(true); }
     }
 
     private URI parseAndCheckSyntax(String url) throws IOException {
@@ -141,6 +159,12 @@ public class FeedUrlValidator {
             throw new IOException("Feed URL port is out of range");
         }
         String normalizedHost = normalizeHost(host);
+        if (allowedHosts != null && !allowedHosts.isBlank()
+                && java.util.Arrays.stream(allowedHosts.split(","))
+                    .map(FeedUrlValidator::normalizeHost).noneMatch(normalizedHost::equals))
+            throw new IOException("Feed host is not in the configured allowlist");
+        if (!properties.allowPrivateAddresses() && port != -1 && port != 80 && port != 443)
+            throw new IOException("Public feeds must use standard HTTP(S) ports");
         if (!properties.allowPrivateAddresses()
                 && (normalizedHost.equals("localhost")
                 || normalizedHost.endsWith(".localhost"))) {
@@ -265,6 +289,11 @@ public class FeedUrlValidator {
             if (first == 0xfe && (second & 0xc0) == 0x80) {
                 return false; // fe80::/10 link-local
             }
+            // Fail closed on non-global IPv6 ranges; transition/tunnel addresses
+            // can embed other IPv4 targets and are not needed for RSS.
+            if ((first & 0xe0) != 0x20 || (first == 0x20 && second == 0x02)
+                    || (first == 0x20 && second == 0x01 && (bytes[2] & 0xff) == 0x00))
+                return false;
             if (first == 0x20 && second == 0x01
                     && bytes[2] == 0x0d && bytes[3] == (byte) 0xb8) {
                 return false; // 2001:db8::/32 documentation

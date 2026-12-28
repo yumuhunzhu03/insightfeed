@@ -14,6 +14,8 @@ spring:
 
 # No background fetching while tests run; fetch logic is tested directly.
 insightfeed:
+  admin:
+    token: test-only-admin-token-0000000000000000
   fetch:
     scheduling-enabled: false
   llm:

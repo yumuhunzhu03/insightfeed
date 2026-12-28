@@ -252,15 +252,19 @@ class SummaryServiceTest {
                 .doesNotContain("sk-secret123");
         assertThat(failed.getSummarizedAt()).isNull();
 
-        // Still retryable: next batch picks it up and succeeds.
+        // It cannot immediately retry, so it cannot starve newer work.
         fail.set(false);
-        EnrichResultResponse second = service.enrichMissing();
+        assertThat(service.enrichMissing().attempted()).isZero();
+        SummaryService later = new SummaryService(articleRepository, flaky,
+                properties("sk-secret123", true, 20),
+                Clock.fixed(NOW.plusSeconds(301), ZoneOffset.UTC));
+        EnrichResultResponse second = later.enrichMissing();
         assertThat(second.succeeded()).isEqualTo(1);
         Article recovered = articleRepository.findAll().get(0);
         assertThat(recovered.getSummaryStatus()).isEqualTo(SummaryStatus.SUCCEEDED);
         assertThat(recovered.getSummaryAttempts()).isEqualTo(2);
         assertThat(recovered.getSummaryLastError()).isNull();
-        assertThat(recovered.getSummarizedAt()).isEqualTo(NOW);
+        assertThat(recovered.getSummarizedAt()).isEqualTo(NOW.plusSeconds(301));
     }
 
     @Test

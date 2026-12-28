@@ -77,76 +77,17 @@ public class DigestService {
         Instant start = digestDate.atStartOfDay(digestZone).toInstant();
         Instant end = digestDate.plusDays(1).atStartOfDay(digestZone).toInstant();
 
-        List<Article> dayArticles =
-                articleRepository.findByEffectiveTimeRange(start, end);
-
-        List<ArticleResponse> top = dayArticles.stream()
-                .sorted(RANKING)
-                .limit(cappedLimit)
-                .map(ArticleResponse::from)
-                .toList();
-
-        return new DailyDigestResponse(
-                digestDate,
-                dayArticles.size(),
-                top,
-                topTags(dayArticles),
-                sourceBreakdown(dayArticles));
+        List<ArticleResponse> top = articleRepository.topDigest(start, end,
+                org.springframework.data.domain.PageRequest.of(0, cappedLimit))
+                .stream().map(ArticleResponse::from).toList();
+        long count = articleRepository.countDigest(start, end);
+        var topTags = articleRepository.digestTags(start, end,
+                org.springframework.data.domain.PageRequest.of(0, MAX_TOP_TAGS)).stream()
+                .map(t -> new DailyDigestResponse.TagCount(t.getLabel(), t.getCount())).toList();
+        var sources = articleRepository.digestSources(start, end,
+                org.springframework.data.domain.PageRequest.of(0, 100)).stream()
+                .map(t -> new DailyDigestResponse.SourceCount(t.getLabel(), t.getCount())).toList();
+        return new DailyDigestResponse(digestDate, count, top, topTags, sources);
     }
 
-    /** AI-summarized first, then newest effective time, then newest id. */
-    private static final Comparator<Article> RANKING = Comparator
-            .comparing((Article a) -> !hasSummary(a))
-            .thenComparing(DigestService::effectiveTime,
-                    Comparator.reverseOrder())
-            .thenComparing(Article::getId,
-                    Comparator.nullsLast(Comparator.reverseOrder()));
-
-    private static boolean hasSummary(Article article) {
-        return article.getAiSummary() != null && !article.getAiSummary().isBlank();
-    }
-
-    private static Instant effectiveTime(Article article) {
-        return article.getPublishedAt() != null
-                ? article.getPublishedAt() : article.getFetchedAt();
-    }
-
-    /** Tag frequencies over the whole day, most frequent first. */
-    private List<DailyDigestResponse.TagCount> topTags(List<Article> articles) {
-        Map<String, Long> counts = articles.stream()
-                .flatMap(a -> tagsOf(a).stream())
-                .collect(Collectors.groupingBy(Function.identity(),
-                        Collectors.counting()));
-        return counts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
-                        .thenComparing(Map.Entry.comparingByKey()))
-                .limit(MAX_TOP_TAGS)
-                .map(e -> new DailyDigestResponse.TagCount(e.getKey(), e.getValue()))
-                .toList();
-    }
-
-    private List<String> tagsOf(Article article) {
-        // Tags are stored normalized (trimmed, lowercase, deduplicated
-        // as a set); the mapping below is just belt-and-braces for any
-        // legacy rows.
-        return article.getTags().stream()
-                .map(t -> t.trim().toLowerCase())
-                .filter(t -> !t.isEmpty())
-                .distinct()
-                .toList();
-    }
-
-    /** Articles per source over the whole day, busiest source first. */
-    private List<DailyDigestResponse.SourceCount> sourceBreakdown(
-            List<Article> articles) {
-        Map<String, Long> counts = articles.stream()
-                .collect(Collectors.groupingBy(a -> a.getSource().getName(),
-                        Collectors.counting()));
-        return counts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
-                        .thenComparing(Map.Entry.comparingByKey()))
-                .map(e -> new DailyDigestResponse.SourceCount(
-                        e.getKey(), e.getValue()))
-                .toList();
-    }
 }

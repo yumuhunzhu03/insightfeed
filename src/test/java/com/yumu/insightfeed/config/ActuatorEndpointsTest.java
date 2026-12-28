@@ -25,7 +25,7 @@ class ActuatorEndpointsTest {
 
     @Test
     void healthIsUpWithoutDetails() throws Exception {
-        mockMvc.perform(get("/actuator/health"))
+        mockMvc.perform(get("/actuator/health").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$", not(hasKey("components"))))
@@ -34,7 +34,7 @@ class ActuatorEndpointsTest {
 
     @Test
     void infoShowsAppNameAndVersion() throws Exception {
-        mockMvc.perform(get("/actuator/info"))
+        mockMvc.perform(get("/actuator/info").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.app.name").value("InsightFeed"))
                 .andExpect(jsonPath("$.app.version").exists());
@@ -42,9 +42,9 @@ class ActuatorEndpointsTest {
 
     @Test
     void metricsAndEnvAreNotExposed() throws Exception {
-        mockMvc.perform(get("/actuator/metrics"))
+        mockMvc.perform(get("/actuator/metrics").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get("/actuator/env"))
+        mockMvc.perform(get("/actuator/env").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 }

@@ -275,8 +275,13 @@ function showView(view) {
   if (isDigest) loadDigest();
 }
 
+let articlesRequest = null;
+let articlesGeneration = 0;
 async function loadArticles() {
-  if (state.loading) return;
+  const generation = ++articlesGeneration;
+  if (articlesRequest) articlesRequest.abort();
+  articlesRequest = new AbortController();
+  const controller = articlesRequest;
   state.loading = true;
   renderActiveFilter();
   setStatus("Loading articles…");
@@ -290,9 +295,10 @@ async function loadArticles() {
   if (state.tag) params.set("tag", state.tag);
 
   try {
-    const response = await fetch(`/api/articles?${params.toString()}`);
+    const response = await fetch(`/api/articles?${params.toString()}`, { signal: controller.signal });
     if (!response.ok) throw new Error(`Request failed (${response.status})`);
     const data = await response.json();
+    if (generation !== articlesGeneration) return;
     const articles = Array.isArray(data.content) ? data.content : [];
 
     if (articles.length === 0) {
@@ -310,6 +316,7 @@ async function loadArticles() {
     }
     renderPagination(data);
   } catch (error) {
+    if (generation !== articlesGeneration || error.name === "AbortError") return;
     listEl.replaceChildren(stateBox(
       "Could not load articles",
       "Something went wrong while talking to the API. Check that the server is running, then try again.",
@@ -318,17 +325,21 @@ async function loadArticles() {
     paginationEl.hidden = true;
     setStatus(`Error: ${error.message}`, true);
   } finally {
-    state.loading = false;
+    if (generation === articlesGeneration) state.loading = false;
   }
 }
 
+let adminToken = "";
 async function fetchLatest() {
+  if (!adminToken) adminToken = window.prompt("Enter the administrator token to fetch feeds (not saved):") || "";
+  if (!adminToken) return;
   fetchBtn.disabled = true;
   const originalLabel = fetchBtn.textContent;
   fetchBtn.textContent = "Fetching…";
   setStatus("Fetching latest articles from all enabled sources…");
   try {
-    const response = await fetch("/api/sources/fetch-all", { method: "POST" });
+    const response = await fetch("/api/sources/fetch-all", { method: "POST", headers: { Authorization: "Bearer " + adminToken } });
+    if (response.status === 401) adminToken = "";
     if (!response.ok) throw new Error(`Request failed (${response.status})`);
     const results = await response.json();
     const list = Array.isArray(results) ? results : [];

@@ -78,12 +78,14 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     private final HttpClient httpClient;
     private final Sleeper sleeper;
     private final DoubleSupplier jitter;
+    private LlmRequestBudget budget;
 
     @Autowired
-    public OpenAiCompatibleLlmClient(LlmProperties properties, ObjectMapper objectMapper) {
+    public OpenAiCompatibleLlmClient(LlmProperties properties, ObjectMapper objectMapper, LlmRequestBudget budget) {
         this(properties, objectMapper, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.timeoutMs()))
                 .build());
+        this.budget = budget;
     }
 
     /** Package-private so tests can inject a stubbed HttpClient. */
@@ -105,18 +107,29 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
     @Override
     public LlmSummary summarize(String title, String content) {
+        String body = requestBody(title, content);
         HttpRequest request = HttpRequest.newBuilder(chatCompletionsUri())
                 .timeout(Duration.ofMillis(properties.timeoutMs()))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + properties.apiKey())
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody(title, content)))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
         int maxRetries = properties.maxRetries();
         for (int attempt = 0; ; attempt++) {
+            String reservation;
+            try {
+                reservation = budget == null ? null : budget.begin(
+                        body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                        + budget.maxOutputTokens() + 256);
+            } catch (LlmBudgetUnavailableException limit) {
+                if (attempt > 0) throw new LlmException("LLM retry stopped at local budget", limit);
+                throw limit;
+            }
             HttpResponse<String> response;
             try {
                 response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             } catch (IOException e) {
+                if (budget != null) budget.finish(reservation, "TRANSPORT_ERROR", null, null);
                 // Network errors and timeouts are transient: retry.
                 if (attempt >= maxRetries) {
                     throw new LlmException("LLM request failed: " + e.getMessage(), e);
@@ -126,8 +139,21 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                 sleepBeforeRetry(attempt, null);
                 continue;
             } catch (InterruptedException e) {
+                if (budget != null) budget.finish(reservation, "INTERRUPTED", null, null);
                 Thread.currentThread().interrupt();
                 throw new LlmException("LLM request interrupted", e);
+            } catch (RuntimeException unexpected) {
+                if (budget != null) budget.finish(reservation, "TRANSPORT_ERROR", null, null);
+                throw unexpected;
+            }
+            if (budget != null) {
+                    Integer input = null, output = null;
+                    try {
+                        JsonNode usage = objectMapper.readTree(response.body()).path("usage");
+                        input = tokenCount(usage, "prompt_tokens", "input_tokens");
+                        output = tokenCount(usage, "completion_tokens", "output_tokens");
+                    } catch (Exception ignored) { /* usage unknown; still charged reservation */ }
+                    budget.finish(reservation, "HTTP_" + response.statusCode(), input, output);
             }
             int status = response.statusCode();
             if (status == 200) {
@@ -198,6 +224,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", properties.model());
         root.put("temperature", 0.3);
+        root.put("max_tokens", budget == null ? 256 : budget.maxOutputTokens());
         ArrayNode messages = root.putArray("messages");
         messages.addObject().put("role", "system").put("content", SYSTEM_PROMPT);
         messages.addObject().put("role", "user").put("content", userPrompt(title, content));
@@ -238,7 +265,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         String model = root.path("model").asText("");
         JsonNode usage = root.path("usage");
         return new LlmSummary(parsed.summary(), parsed.tags(),
-                model.isBlank() ? properties.model() : model,
+                model.isBlank() ? properties.model() : model.substring(0, Math.min(128, model.length())),
                 PROMPT_VERSION,
                 tokenCount(usage, "prompt_tokens", "input_tokens"),
                 tokenCount(usage, "completion_tokens", "output_tokens"));

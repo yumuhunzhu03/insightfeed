@@ -19,7 +19,7 @@ import java.util.List;
  */
 @Component
 @ConditionalOnProperty(name = "insightfeed.fetch.scheduling-enabled",
-        havingValue = "true", matchIfMissing = true)
+        havingValue = "true", matchIfMissing = false)
 public class ScheduledFetchJob {
 
     private static final Logger log = LoggerFactory.getLogger(ScheduledFetchJob.class);

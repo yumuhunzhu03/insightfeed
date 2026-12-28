@@ -54,7 +54,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchSingleSourceReturnsSummary() throws Exception {
-        mockMvc.perform(post("/api/sources/{id}/fetch", source.getId()))
+        mockMvc.perform(post("/api/sources/{id}/fetch", source.getId()).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sourceId").value(source.getId()))
                 .andExpect(jsonPath("$.fetchedCount").value(4))
@@ -65,7 +65,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchAllReturnsSummaryPerEnabledSource() throws Exception {
-        mockMvc.perform(post("/api/sources/fetch-all"))
+        mockMvc.perform(post("/api/sources/fetch-all").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].newCount").value(3));
@@ -73,7 +73,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchMissingSourceReturns404() throws Exception {
-        mockMvc.perform(post("/api/sources/{id}/fetch", 999999))
+        mockMvc.perform(post("/api/sources/{id}/fetch", 999999).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 }

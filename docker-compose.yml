@@ -1,13 +1,19 @@
 services:
   mysql:
-    image: mysql:8.4
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
     environment:
       MYSQL_DATABASE: ${DB_NAME:-insightfeed}
       MYSQL_USER: ${DB_USERNAME:-insightfeed}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-insightfeed}
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpassword}
-    ports:
-      - "3306:3306"
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD}
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
@@ -17,27 +23,42 @@ services:
       retries: 10
 
   app:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     build: .
     environment:
+      INSIGHTFEED_ADMIN_TOKEN: ${INSIGHTFEED_ADMIN_TOKEN:-}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-insightfeed}
       DB_USERNAME: ${DB_USERNAME:-insightfeed}
-      DB_PASSWORD: ${DB_PASSWORD:-insightfeed}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
-      LLM_ENABLED: ${LLM_ENABLED:-true}
-      LLM_AUTO_ENRICH: ${LLM_AUTO_ENRICH:-true}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      LLM_AUTO_ENRICH: ${LLM_AUTO_ENRICH:-false}
+      LLM_DAILY_MAX_REQUESTS: ${LLM_DAILY_MAX_REQUESTS:-20}
+      LLM_DAILY_MAX_RESERVED_TOKENS: ${LLM_DAILY_MAX_RESERVED_TOKENS:-500000}
+      LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-2}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-256}
       LLM_BATCH_LIMIT: ${LLM_BATCH_LIMIT:-20}
       LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
       LLM_RETRY_BACKOFF_MS: ${LLM_RETRY_BACKOFF_MS:-500}
+      FETCH_SCHEDULING_ENABLED: ${FETCH_SCHEDULING_ENABLED:-false}
+      FETCH_ALLOWED_HOSTS: ${FETCH_ALLOWED_HOSTS:-}
       FETCH_ALLOW_PRIVATE_ADDRESSES: ${FETCH_ALLOW_PRIVATE_ADDRESSES:-false}
       FETCH_MAX_REDIRECTS: ${FETCH_MAX_REDIRECTS:-3}
       FETCH_MAX_FEED_BYTES: ${FETCH_MAX_FEED_BYTES:-5242880}
       DIGEST_TIMEZONE: ${DIGEST_TIMEZONE:-Asia/Shanghai}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${HOST_PORT:-8080}:8080"
     # The runtime image (eclipse-temurin JRE) has no curl/wget; bash's
     # /dev/tcp keeps the healthcheck dependency-free.
     healthcheck:

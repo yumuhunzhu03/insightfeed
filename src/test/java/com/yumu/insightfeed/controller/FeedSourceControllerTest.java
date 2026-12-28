@@ -52,7 +52,7 @@ class FeedSourceControllerTest {
         String body = objectMapper.writeValueAsString(
                 new FeedSourceRequest("Hacker News", "https://hnrss.org/frontpage", "tech", true));
 
-        String response = mockMvc.perform(post("/api/sources")
+        String response = mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
@@ -62,11 +62,11 @@ class FeedSourceControllerTest {
 
         long id = objectMapper.readTree(response).get("id").asLong();
 
-        mockMvc.perform(get("/api/sources"))
+        mockMvc.perform(get("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
 
-        mockMvc.perform(get("/api/sources/{id}", id))
+        mockMvc.perform(get("/api/sources/{id}", id).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.url").value("https://hnrss.org/frontpage"));
     }
@@ -76,7 +76,7 @@ class FeedSourceControllerTest {
         String body = objectMapper.writeValueAsString(
                 new FeedSourceRequest("Bad", "not-a-url", "tech", true));
 
-        mockMvc.perform(post("/api/sources")
+        mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -92,7 +92,7 @@ class FeedSourceControllerTest {
                 "https://user:secret@example.com/feed")) {
             String body = objectMapper.writeValueAsString(
                     new FeedSourceRequest("Bad", url, "tech", true));
-            mockMvc.perform(post("/api/sources")
+            mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(body))
                     .andExpect(status().isBadRequest());
@@ -105,12 +105,12 @@ class FeedSourceControllerTest {
         String body = objectMapper.writeValueAsString(
                 new FeedSourceRequest("HN", "https://hnrss.org/frontpage", "tech", true));
 
-        mockMvc.perform(post("/api/sources")
+        mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated());
 
-        mockMvc.perform(post("/api/sources")
+        mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict());
@@ -120,7 +120,7 @@ class FeedSourceControllerTest {
     void updateAndDelete() throws Exception {
         String createBody = objectMapper.writeValueAsString(
                 new FeedSourceRequest("HN", "https://hnrss.org/frontpage", "tech", true));
-        String response = mockMvc.perform(post("/api/sources")
+        String response = mockMvc.perform(post("/api/sources").header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createBody))
                 .andExpect(status().isCreated())
@@ -129,23 +129,23 @@ class FeedSourceControllerTest {
 
         String updateBody = objectMapper.writeValueAsString(
                 new FeedSourceRequest("Hacker News", "https://hnrss.org/frontpage", "news", false));
-        mockMvc.perform(put("/api/sources/{id}", id)
+        mockMvc.perform(put("/api/sources/{id}", id).header("Authorization", "Bearer test-only-admin-token-0000000000000000")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(updateBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Hacker News"))
                 .andExpect(jsonPath("$.enabled").value(false));
 
-        mockMvc.perform(delete("/api/sources/{id}", id))
+        mockMvc.perform(delete("/api/sources/{id}", id).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNoContent());
 
-        mockMvc.perform(get("/api/sources/{id}", id))
+        mockMvc.perform(get("/api/sources/{id}", id).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void getMissingReturns404() throws Exception {
-        mockMvc.perform(get("/api/sources/{id}", 999999))
+        mockMvc.perform(get("/api/sources/{id}", 999999).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 }

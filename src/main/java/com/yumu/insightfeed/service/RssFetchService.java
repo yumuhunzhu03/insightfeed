@@ -62,6 +62,9 @@ public class RssFetchService {
     private final FeedContentFetcher contentFetcher;
     private final SummaryService summaryService;
     private final Clock clock;
+    private final java.util.concurrent.Semaphore concurrentFetches = new java.util.concurrent.Semaphore(2);
+    private static final int MAX_ENTRIES_PER_FEED = 500;
+    private static final long MAX_RUN_SECONDS = 120;
 
     public RssFetchService(FeedSourceRepository sourceRepository,
                            ArticleRepository articleRepository,
@@ -94,15 +97,18 @@ public class RssFetchService {
      * unaffected by enrichment outcomes.
      */
     public List<FetchResultResponse> fetchAllEnabled() {
-        List<FeedSource> sources = sourceRepository.findByEnabledTrue().stream()
-                .sorted(Comparator.comparing(FeedSource::getId))
-                .toList();
+        List<FeedSource> sources = sourceRepository.findDueSources();
         List<FetchResultResponse> results = new ArrayList<>();
         List<Article> allSaved = new ArrayList<>();
+        long stopAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(MAX_RUN_SECONDS);
         for (FeedSource source : sources) {
+            if (System.nanoTime() >= stopAt) break;
             FetchOutcome outcome = fetchInternal(source);
             results.add(outcome.result());
-            allSaved.addAll(outcome.savedArticles());
+            // Preserve counts for all stored articles while bounding the auto-enrichment candidate list.
+            int remaining = Math.max(0, 100 - allSaved.size());
+            if (remaining > 0)
+                allSaved.addAll(outcome.savedArticles().subList(0, Math.min(remaining, outcome.savedArticles().size())));
         }
         enrichQuietly(allSaved);
         return results;
@@ -124,17 +130,34 @@ public class RssFetchService {
     }
 
     private FetchOutcome fetchInternal(FeedSource source) {
-        try (InputStream input = contentFetcher.fetch(source.getUrl())) {
-            SyndFeed feed = new SyndFeedInput().build(new XmlReader(input));
+        if (!concurrentFetches.tryAcquire()) return unavailable(source);
+        String claim = java.util.UUID.randomUUID().toString();
+        boolean claimed = false;
+        try {
+            java.time.Instant now = clock.instant();
+            claimed = sourceRepository.claim(source.getId(), claim, now, now.plusSeconds(900)) == 1;
+            if (!claimed) return unavailable(source);
+            try (InputStream input = contentFetcher.fetch(source.getUrl())) {
+            SyndFeedInput parser = new SyndFeedInput();
+            parser.setAllowDoctypes(false);
+            SyndFeed feed = parser.build(new XmlReader(input));
             return storeEntries(source, feed.getEntries());
+            }
         } catch (Exception e) {
             // Source id only: the stored URL is not echoed into logs.
-            log.warn("Failed to fetch feed source {}: {}", source.getId(), e.getMessage());
+            log.warn("Failed to fetch feed source {}: {}", source.getId(), e.getClass().getSimpleName());
             return new FetchOutcome(
                     FetchResultResponse.failure(source.getId(), source.getName(),
-                            e.getClass().getSimpleName() + ": " + e.getMessage()),
-                    List.of());
+                            e.getClass().getSimpleName() + ": feed unavailable"), List.of());
+        } finally {
+            try { if (claimed) sourceRepository.release(source.getId(), claim, clock.instant()); }
+            finally { concurrentFetches.release(); }
         }
+    }
+
+    private static FetchOutcome unavailable(FeedSource source) {
+        return new FetchOutcome(FetchResultResponse.failure(source.getId(), source.getName(),
+                "Source disabled, already fetching, or concurrency limit reached"), List.of());
     }
 
     private FetchOutcome storeEntries(FeedSource source, List<SyndEntry> entries) {
@@ -144,8 +167,12 @@ public class RssFetchService {
         Set<String> seenUrls = new HashSet<>();
         Set<String> seenHashes = new HashSet<>();
 
+        int processed = 0, errors = 0;
         for (SyndEntry entry : entries) {
-            Article article = toArticle(source, entry);
+            if (processed++ >= MAX_ENTRIES_PER_FEED) { skippedCount++; continue; }
+            Article article;
+            try { article = toArticle(source, entry); }
+            catch (RuntimeException badEntry) { errors++; continue; }
             if (article == null
                     || !seenUrls.add(article.getUrl())
                     || !seenHashes.add(article.getContentHash())
@@ -154,15 +181,23 @@ public class RssFetchService {
                 skippedCount++;
                 continue;
             }
-            saved.add(articleRepository.save(article));
+            try {
+                saved.add(articleRepository.saveAndFlush(article));
+            } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+                if (articleRepository.existsByUrl(article.getUrl()) ||
+                        articleRepository.existsByContentHash(article.getContentHash())) skippedCount++;
+                else errors++;
+            } catch (RuntimeException badEntry) {
+                errors++;
+                log.warn("Article storage failed for source {}", source.getId());
+            }
         }
 
         log.info("Fetched source {} ({}): {} entries, {} new, {} skipped",
                 source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
-        return new FetchOutcome(
-                FetchResultResponse.success(source.getId(), source.getName(),
-                        entries.size(), saved.size(), skippedCount),
-                saved);
+        return new FetchOutcome(new FetchResultResponse(source.getId(), source.getName(),
+                entries.size(), saved.size(), skippedCount,
+                errors > 0 ? errors + " entries failed; other valid entries were retained" : null), saved);
     }
 
     /** LLM enrichment must never fail a fetch that already stored articles. */
@@ -181,6 +216,11 @@ public class RssFetchService {
         if (title == null || url == null || url.length() > 1024) {
             return null;
         }
+        try {
+            java.net.URI link = java.net.URI.create(url);
+            if (!("http".equalsIgnoreCase(link.getScheme()) || "https".equalsIgnoreCase(link.getScheme()))
+                    || link.getHost() == null || link.getUserInfo() != null) return null;
+        } catch (IllegalArgumentException invalid) { return null; }
         Article article = new Article(source, truncate(title, 512), url, contentHash(url, title));
         if (entry.getDescription() != null) {
             article.setContent(cleanText(entry.getDescription().getValue()));
@@ -222,7 +262,7 @@ public class RssFetchService {
         if (html == null) {
             return null;
         }
-        String text = html.replaceAll("<[^>]+>", " ")
+        String text = truncate(html, 50_000).replaceAll("<[^<>]*>", " ")
                 .replace("&nbsp;", " ")
                 .replace("&amp;", "&")
                 .replace("&lt;", "<")

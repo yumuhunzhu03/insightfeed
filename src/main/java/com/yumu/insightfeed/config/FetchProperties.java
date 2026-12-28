@@ -35,14 +35,14 @@ public record FetchProperties(
     public static final long DEFAULT_MAX_FEED_BYTES = 5L * 1024 * 1024;
 
     public FetchProperties {
-        connectTimeoutMs = connectTimeoutMs <= 0 ? 5_000 : connectTimeoutMs;
-        readTimeoutMs = readTimeoutMs <= 0 ? 10_000 : readTimeoutMs;
+        connectTimeoutMs = connectTimeoutMs <= 0 ? 5_000 : Math.min(connectTimeoutMs, 15_000);
+        readTimeoutMs = readTimeoutMs <= 0 ? 10_000 : Math.min(readTimeoutMs, 30_000);
         userAgent = (userAgent == null || userAgent.isBlank())
                 ? "InsightFeed/0.1 (+https://github.com/yumuhunzhu03/insightfeed)"
                 : userAgent.trim();
         // 0 is a legitimate value (follow no redirects); only a negative
         // value means "unset", and an absurd value is clamped.
         maxRedirects = maxRedirects < 0 ? 3 : Math.min(maxRedirects, 10);
-        maxFeedBytes = maxFeedBytes <= 0 ? DEFAULT_MAX_FEED_BYTES : maxFeedBytes;
+        maxFeedBytes = maxFeedBytes <= 0 ? DEFAULT_MAX_FEED_BYTES : Math.min(maxFeedBytes, 10L * 1024 * 1024);
     }
 }
