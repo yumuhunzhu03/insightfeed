@@ -2,6 +2,7 @@ package com.yumu.insightfeed.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yumu.insightfeed.dto.FeedSourceRequest;
+import com.yumu.insightfeed.repository.ArticleRepository;
 import com.yumu.insightfeed.repository.FeedSourceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,8 +36,14 @@ class FeedSourceControllerTest {
     @Autowired
     private FeedSourceRepository repository;
 
+    @Autowired
+    private ArticleRepository articleRepository;
+
     @BeforeEach
     void cleanUp() {
+        // Articles reference sources; delete them first so cleanup does
+        // not depend on test class execution order (shared test DB).
+        articleRepository.deleteAll();
         repository.deleteAll();
     }
 
