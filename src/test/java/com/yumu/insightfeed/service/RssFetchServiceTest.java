@@ -16,6 +16,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -49,7 +50,7 @@ class RssFetchServiceTest {
     /** A fetcher stub that serves the sample feed for any URL. */
     private RssFetchService serviceServingSampleFeed() {
         FeedContentFetcher stub = url -> new ClassPathResource("sample-feed.xml").getInputStream();
-        return new RssFetchService(sourceRepository, articleRepository, stub, disabledSummaryService());
+        return new RssFetchService(sourceRepository, articleRepository, stub, disabledSummaryService(), Clock.systemUTC());
     }
 
     @Test
@@ -102,7 +103,7 @@ class RssFetchServiceTest {
             return new ClassPathResource("sample-feed.xml").getInputStream();
         };
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, countingStub, disabledSummaryService());
+                new RssFetchService(sourceRepository, articleRepository, countingStub, disabledSummaryService(), Clock.systemUTC());
 
         List<FetchResultResponse> results = service.fetchAllEnabled();
 
@@ -133,7 +134,7 @@ class RssFetchServiceTest {
         SummaryService summaryService =
                 new SummaryService(articleRepository, counting, properties);
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, stub, summaryService);
+                new RssFetchService(sourceRepository, articleRepository, stub, summaryService, Clock.systemUTC());
 
         List<FetchResultResponse> results = service.fetchAllEnabled();
 
@@ -166,7 +167,7 @@ class RssFetchServiceTest {
         FeedContentFetcher brokenStub = url -> new ByteArrayInputStream(
                 "this is not xml".getBytes(StandardCharsets.UTF_8));
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, brokenStub, disabledSummaryService());
+                new RssFetchService(sourceRepository, articleRepository, brokenStub, disabledSummaryService(), Clock.systemUTC());
 
         FetchResultResponse result = service.fetchSource(source);
 
@@ -181,7 +182,7 @@ class RssFetchServiceTest {
             throw new IOException("Connection timed out");
         };
         RssFetchService service =
-                new RssFetchService(sourceRepository, articleRepository, failingStub, disabledSummaryService());
+                new RssFetchService(sourceRepository, articleRepository, failingStub, disabledSummaryService(), Clock.systemUTC());
 
         FetchResultResponse result = service.fetchSource(source);
 

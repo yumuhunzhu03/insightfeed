@@ -2,7 +2,7 @@ package com.yumu.insightfeed.dto;
 
 import com.yumu.insightfeed.model.Article;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 
@@ -23,8 +23,8 @@ public record ArticleResponse(
         String aiSummary,
         String excerpt,
         List<String> tags,
-        LocalDateTime publishedAt,
-        LocalDateTime fetchedAt
+        Instant publishedAt,
+        Instant fetchedAt
 ) {
     static final int EXCERPT_MAX_LENGTH = 280;
 

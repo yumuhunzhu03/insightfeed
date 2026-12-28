@@ -15,7 +15,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 
@@ -26,9 +25,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * Daily digest logic. Digest timezone is Asia/Shanghai (the configured
- * default); stored timestamps are server-local wall-clock, so test
- * fixtures convert instants into that frame exactly like the fetch
- * service does, keeping the tests independent of the machine timezone.
+ * default); stored timestamps are UTC instants, so fixtures use absolute
+ * instants and the tests are independent of the machine timezone.
  */
 @SpringBootTest
 class DigestServiceTest {
@@ -62,9 +60,8 @@ class DigestServiceTest {
                 new FeedSource("Feed B", "https://b.example.com/rss.xml", "tech"));
     }
 
-    /** Stored wall-clock time for an instant, as RssFetchService writes it. */
-    private static LocalDateTime stored(String instant) {
-        return LocalDateTime.ofInstant(Instant.parse(instant), ZoneId.systemDefault());
+    private static Instant stored(String instant) {
+        return Instant.parse(instant);
     }
 
     private Article save(FeedSource source, String title, String publishedInstant,
@@ -101,10 +98,11 @@ class DigestServiceTest {
     @Test
     void undatedArticleFallsBackToFetchedAt() throws Exception {
         Article undated = save(sourceA, "Undated entry", null, null, null);
-        // fetchedAt has no setter and its column is updatable=false, so
-        // pin it directly in the database: 10:00 Shanghai on DAY.
+        // fetched_at is updatable=false in JPA, so pin it directly in
+        // the database: 10:00 Shanghai on DAY.
         jdbcTemplate.update("UPDATE article SET fetched_at = ? WHERE id = ?",
-                java.sql.Timestamp.valueOf(stored("2026-12-27T02:00:00Z")),
+                java.time.OffsetDateTime.ofInstant(
+                        stored("2026-12-27T02:00:00Z"), java.time.ZoneOffset.UTC),
                 undated.getId());
 
         DailyDigestResponse digest = digestService.dailyDigest(DAY, null);

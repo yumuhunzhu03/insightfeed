@@ -11,7 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * A single article fetched from a {@link FeedSource}.
@@ -23,6 +23,11 @@ import java.time.LocalDateTime;
  * <p>{@code aiSummary} and {@code tags} are filled in asynchronously by the
  * LLM summarization step and are therefore nullable. Tags are stored as a
  * comma-separated string for MVP simplicity.
+ *
+ * <p>{@code publishedAt}/{@code fetchedAt} are {@link Instant}s: absolute
+ * points in time, stored and exposed in UTC (ISO-8601 with {@code Z}).
+ * Timezones only enter at the edges (RSS parsing, digest day boundaries,
+ * UI rendering), never in storage.
  */
 @Entity
 @Table(name = "article")
@@ -55,10 +60,10 @@ public class Article {
     @Column(nullable = false, unique = true, length = 64)
     private String contentHash;
 
-    private LocalDateTime publishedAt;
+    private Instant publishedAt;
 
     @Column(nullable = false, updatable = false)
-    private LocalDateTime fetchedAt;
+    private Instant fetchedAt;
 
     public Article() {
     }
@@ -72,7 +77,11 @@ public class Article {
 
     @PrePersist
     void onCreate() {
-        this.fetchedAt = LocalDateTime.now();
+        // The fetch service sets fetchedAt from its injected Clock; this
+        // is only a fallback for articles created any other way.
+        if (this.fetchedAt == null) {
+            this.fetchedAt = Instant.now();
+        }
     }
 
     public Long getId() {
@@ -135,15 +144,19 @@ public class Article {
         this.contentHash = contentHash;
     }
 
-    public LocalDateTime getPublishedAt() {
+    public Instant getPublishedAt() {
         return publishedAt;
     }
 
-    public void setPublishedAt(LocalDateTime publishedAt) {
+    public void setPublishedAt(Instant publishedAt) {
         this.publishedAt = publishedAt;
     }
 
-    public LocalDateTime getFetchedAt() {
+    public Instant getFetchedAt() {
         return fetchedAt;
+    }
+
+    public void setFetchedAt(Instant fetchedAt) {
+        this.fetchedAt = fetchedAt;
     }
 }

@@ -19,8 +19,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Comparator;
@@ -62,15 +61,18 @@ public class RssFetchService {
     private final ArticleRepository articleRepository;
     private final FeedContentFetcher contentFetcher;
     private final SummaryService summaryService;
+    private final Clock clock;
 
     public RssFetchService(FeedSourceRepository sourceRepository,
                            ArticleRepository articleRepository,
                            FeedContentFetcher contentFetcher,
-                           SummaryService summaryService) {
+                           SummaryService summaryService,
+                           Clock clock) {
         this.sourceRepository = sourceRepository;
         this.articleRepository = articleRepository;
         this.contentFetcher = contentFetcher;
         this.summaryService = summaryService;
+        this.clock = clock;
     }
 
     /** Fetches one source by id (manual trigger). 404 if it does not exist. */
@@ -186,9 +188,11 @@ public class RssFetchService {
         Date published = entry.getPublishedDate() != null
                 ? entry.getPublishedDate() : entry.getUpdatedDate();
         if (published != null) {
-            article.setPublishedAt(LocalDateTime.ofInstant(
-                    published.toInstant(), ZoneId.systemDefault()));
+            // ROME already resolved the feed's timezone into a Date;
+            // store the absolute instant (UTC), no local frame involved.
+            article.setPublishedAt(published.toInstant());
         }
+        article.setFetchedAt(clock.instant());
         return article;
     }
 

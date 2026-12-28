@@ -11,9 +11,19 @@ spring:
     username: ${DB_USERNAME:insightfeed}
     password: ${DB_PASSWORD:insightfeed}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  # Schema is owned by Flyway migrations (db/migration/mysql for the
+  # production MySQL profile; the dev/test H2 profiles override the
+  # location). Hibernate only validates that entities match the schema.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/mysql
+    # Databases created before Flyway (Hibernate ddl-auto: update) are
+    # baselined at V1 instead of failing; V2 then applies on top.
+    baseline-on-migrate: true
+    baseline-version: 1
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
@@ -21,6 +31,24 @@ spring:
 
 server:
   port: ${PORT:8080}
+
+# Actuator: only health + info over HTTP, no details, nothing else exposed.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: InsightFeed
+    version: 0.1.0-SNAPSHOT
 
 springdoc:
   api-docs:

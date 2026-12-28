@@ -7,7 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -52,8 +52,8 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
             WHERE COALESCE(a.publishedAt, a.fetchedAt) >= :start
               AND COALESCE(a.publishedAt, a.fetchedAt) < :end
             """)
-    List<Article> findByEffectiveTimeRange(@Param("start") LocalDateTime start,
-                                           @Param("end") LocalDateTime end);
+    List<Article> findByEffectiveTimeRange(@Param("start") Instant start,
+                                           @Param("end") Instant end);
 
     /** Article with its source eagerly loaded, for DTO mapping outside a tx. */
     @Query("SELECT a FROM Article a JOIN FETCH a.source WHERE a.id = :id")

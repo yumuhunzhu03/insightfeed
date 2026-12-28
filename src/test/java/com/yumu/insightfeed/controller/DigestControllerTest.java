@@ -12,8 +12,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,8 +40,7 @@ class DigestControllerTest {
         Article article = new Article(source, "Digest story",
                 "https://example.com/digest-story", "hash-digest");
         // 2026-12-27 12:00 in Asia/Shanghai.
-        article.setPublishedAt(LocalDateTime.ofInstant(
-                Instant.parse("2026-12-27T04:00:00Z"), ZoneId.systemDefault()));
+        article.setPublishedAt(Instant.parse("2026-12-27T04:00:00Z"));
         article.setAiSummary("A story for the digest.");
         article.setTags("ai,digest");
         articleRepository.save(article);
@@ -57,6 +54,8 @@ class DigestControllerTest {
                 .andExpect(jsonPath("$.totalCount").value(1))
                 .andExpect(jsonPath("$.articles", hasSize(1)))
                 .andExpect(jsonPath("$.articles[0].title").value("Digest story"))
+                .andExpect(jsonPath("$.articles[0].publishedAt")
+                        .value("2026-12-27T04:00:00Z"))
                 .andExpect(jsonPath("$.topTags[0].tag").value("ai"))
                 .andExpect(jsonPath("$.topTags[0].count").value(1))
                 .andExpect(jsonPath("$.sources[0].sourceName").value("Feed A"))

@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -32,11 +32,9 @@ import java.util.stream.Collectors;
  * entries still show up on the day they were collected.
  *
  * <p><b>Stored timestamps.</b> {@code publishedAt}/{@code fetchedAt} are
- * {@link LocalDateTime}s written in the server's system timezone (see
- * {@code RssFetchService}). To find a digest day, the day's start/end
- * instants in the digest timezone are converted back into that stored
- * wall-clock frame before querying, so the boundary stays correct even
- * when the server runs in a different timezone than the digest.
+ * {@link Instant}s (UTC), so the digest day is simply the instant range
+ * {@code [date 00:00 in the digest timezone, next day 00:00)} — no
+ * server-timezone conversion is involved anywhere.
  *
  * <p><b>Ranking.</b> Articles with an AI summary rank first (they are the
  * ones a reader can scan fastest), then most recently published first;
@@ -75,13 +73,10 @@ public class DigestService {
                 ? DEFAULT_LIMIT
                 : Math.max(1, Math.min(limit, MAX_LIMIT));
 
-        // Day window [start, end) in the digest timezone, expressed in the
-        // stored wall-clock frame (server system timezone) for the query.
-        ZoneId storedZone = ZoneId.systemDefault();
-        LocalDateTime start = digestDate.atStartOfDay(digestZone)
-                .withZoneSameInstant(storedZone).toLocalDateTime();
-        LocalDateTime end = digestDate.plusDays(1).atStartOfDay(digestZone)
-                .withZoneSameInstant(storedZone).toLocalDateTime();
+        // Day window [start, end) as instants: midnight in the digest
+        // timezone to the next midnight there.
+        Instant start = digestDate.atStartOfDay(digestZone).toInstant();
+        Instant end = digestDate.plusDays(1).atStartOfDay(digestZone).toInstant();
 
         List<Article> dayArticles =
                 articleRepository.findByEffectiveTimeRange(start, end);
@@ -112,7 +107,7 @@ public class DigestService {
         return article.getAiSummary() != null && !article.getAiSummary().isBlank();
     }
 
-    private static LocalDateTime effectiveTime(Article article) {
+    private static Instant effectiveTime(Article article) {
         return article.getPublishedAt() != null
                 ? article.getPublishedAt() : article.getFetchedAt();
     }

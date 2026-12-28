@@ -25,6 +25,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] Daily digest endpoint (top articles, tag frequencies, per-source counts)
 - [x] Minimal web page for browsing articles (search, tag filter, pagination, fetch trigger)
 - [x] SSRF-hardened fetching (public-address-only hosts, per-redirect re-validation, streaming size cap)
+- [x] UTC instant timestamps, Flyway-managed schema (Hibernate validates only), Actuator health/info endpoints
 
 ## Architecture
 
@@ -52,8 +53,8 @@ flowchart LR
 
 ## Tech Stack
 
-- **Java 21** + **Spring Boot 3.3** (Web, Data JPA, Validation)
-- **MySQL 8** in production, **H2** for dev profile and tests
+- **Java 21** + **Spring Boot 3.3** (Web, Data JPA, Validation, Actuator)
+- **MySQL 8** in production, **H2** for dev profile and tests; schema managed by **Flyway** migrations
 - **ROME** for RSS parsing
 - **springdoc-openapi** for API documentation
 - **Docker / Docker Compose** for deployment
@@ -114,7 +115,8 @@ curl "http://localhost:8080/api/digest/daily?date=2026-12-27&limit=10"
 #   "articles": [ { "id": 7, "sourceName": "Hacker News", "title": "...",
 #                   "url": "https://...", "aiSummary": "...",
 #                   "excerpt": "...", "tags": ["ai", "agents"],
-#                   "publishedAt": "...", "fetchedAt": "..." } ],
+#                   "publishedAt": "2026-12-27T04:00:00Z",
+                     "fetchedAt": "2026-12-27T04:05:00Z" } ],
 #   "topTags": [ { "tag": "ai", "count": 12 }, { "tag": "java", "count": 5 } ],
 #   "sources": [ { "sourceName": "Hacker News", "count": 30 },
 #                { "sourceName": "BBC Technology", "count": 12 } ]
@@ -153,6 +155,41 @@ Feed URLs are user-supplied, so fetching is treated as an SSRF surface:
 - Known limitation: validation resolves DNS, then the HTTP client resolves again when connecting, so a hostile DNS server could theoretically rebind between check and connect (TOCTOU). Pinning the validated address while preserving Host/SNI is not exposed by Java's `HttpClient` and is out of scope for now.
 
 Reliability: one failing source never blocks the others, LLM enrichment never fails a fetch, the fetch-all LLM budget is global per run, transient LLM failures retry with backoff (see above), and paged endpoints cap `size` at 100.
+
+## Time, Schema & Operations
+
+**Timestamps are UTC instants.** `publishedAt`/`fetchedAt` are stored as
+absolute instants and serialized in ISO-8601 with a `Z` suffix
+(e.g. `2026-12-27T04:00:00Z`) — a breaking change from the earlier
+server-local wall-clock format without a zone. Timezones only matter at
+the edges: RSS parsing resolves the feed's zone into an instant, the
+daily digest cuts days in `DIGEST_TIMEZONE`, and the web page renders
+instants in the viewer's local timezone.
+
+**Schema is owned by Flyway; Hibernate only validates**
+(`ddl-auto: validate`). Migrations live in
+`src/main/resources/db/migration/mysql` (production) and
+`src/main/resources/db/migration/h2` (dev/test), because the two
+databases spell identity/boolean/timestamp-with-time-zone types
+differently. V1 is the baseline schema (including indexes on
+`source_id`, `published_at`, `fetched_at`); V2 switches article
+timestamps to UTC-instant semantics.
+
+**Upgrading an existing database** (created before Flyway by Hibernate
+`ddl-auto: update`): just start the new version.
+`baseline-on-migrate` baselines the existing schema at V1 and V2 then
+applies on top. One caveat: pre-V2 article timestamps were wall-clock
+in the old server's timezone. If that server ran in UTC (the Docker
+image does), existing values are already correct; if it ran in another
+timezone, old values are off by that offset and are not rewritten,
+since the original offset was never recorded. New rows are always true
+UTC. Back up the database before upgrading, as with any migration.
+
+**Health & info.** Actuator exposes only `GET /actuator/health`
+(status only, no details) and `GET /actuator/info` (app name/version);
+metrics/env/etc. are not exposed. Docker Compose healthchecks the app
+container against `/actuator/health` using bash `/dev/tcp`, since the
+JRE runtime image ships no curl/wget.
 
 ## Configuration
 
@@ -194,6 +231,8 @@ Reliability: one failing source never blocks the others, LLM enrichment never fa
 | `POST` | `/api/articles/enrich` | LLM-summarize articles missing summaries (batch-limited) |
 | `POST` | `/api/articles/{id}/enrich` | LLM-summarize one article |
 | `GET` | `/api/digest/daily?date=&limit=` | Daily digest: top articles, tag frequencies, per-source counts |
+| `GET` | `/actuator/health` | Health status only (`{"status":"UP"}`), no details |
+| `GET` | `/actuator/info` | App name and version |
 
 Example:
 
@@ -229,7 +268,9 @@ src/main/java/com/yumu/insightfeed
 - [x] Daily digest endpoint (timezone-aware day boundaries, summary-first ranking)
 - [x] Minimal article browsing page
 - [x] Security & reliability round: SSRF guard with per-redirect re-validation, streaming feed size cap, global fetch-all LLM budget, transient-failure LLM retries with backoff
+- [x] Engineering round: UTC instant timestamps, Flyway migrations + Hibernate validate, article indexes, Actuator health/info with Compose healthcheck
 - [ ] Redis cache for hot articles (optional)
+- [ ] Tag table refactor (replace comma-separated tags), Testcontainers MySQL integration tests
 
 ## License
 

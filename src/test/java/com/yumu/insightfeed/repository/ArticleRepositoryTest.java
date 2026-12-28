@@ -9,7 +9,8 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,14 +35,14 @@ class ArticleRepositoryTest {
         ai.setContent("New research on LLM agents.");
         ai.setAiSummary("LLM agents improve at web browsing.");
         ai.setTags("ai,llm,agents");
-        ai.setPublishedAt(LocalDateTime.now().minusHours(1));
+        ai.setPublishedAt(Instant.now().minus(1, ChronoUnit.HOURS));
         articleRepository.save(ai);
 
         Article java = new Article(source, "Java 21 virtual threads in practice",
                 "https://example.com/java21", "hash-java");
         java.setContent("Virtual threads simplify concurrent backend code.");
         java.setTags("java,backend");
-        java.setPublishedAt(LocalDateTime.now().minusHours(2));
+        java.setPublishedAt(Instant.now().minus(2, ChronoUnit.HOURS));
         articleRepository.save(java);
     }
 

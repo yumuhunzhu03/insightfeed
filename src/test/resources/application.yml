@@ -4,9 +4,12 @@ spring:
     username: sa
     password: ""
     driver-class-name: org.h2.Driver
+  flyway:
+    locations: classpath:db/migration/h2
+    baseline-on-migrate: true
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      ddl-auto: validate
     open-in-view: false
 
 # No background fetching while tests run; fetch logic is tested directly.
@@ -17,3 +20,22 @@ insightfeed:
     # Tests stub the LLM client; never call a real provider.
     enabled: false
     api-key: ""
+
+# Mirrors the Actuator exposure in the main application.yml (this file
+# shadows it on the test classpath): health + info only, no details.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: InsightFeed
+    version: 0.1.0-SNAPSHOT
