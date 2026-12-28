@@ -73,7 +73,12 @@ class DigestServiceTest {
             article.setPublishedAt(stored(publishedInstant));
         }
         article.setAiSummary(summary);
-        article.setTags(tags);
+        if (tags != null) {
+            article.setTags(java.util.Arrays.stream(tags.split(","))
+                    .map(String::trim)
+                    .filter(t -> !t.isEmpty())
+                    .collect(java.util.stream.Collectors.toSet()));
+        }
         return articleRepository.save(article);
     }
 

@@ -1,8 +1,10 @@
 package com.yumu.insightfeed.service;
 
 import com.yumu.insightfeed.config.LlmProperties;
+import com.yumu.insightfeed.dto.EnrichmentStatsResponse;
 import com.yumu.insightfeed.dto.EnrichResultResponse;
 import com.yumu.insightfeed.model.Article;
+import com.yumu.insightfeed.model.SummaryStatus;
 import com.yumu.insightfeed.repository.ArticleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +13,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -32,6 +38,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       batch; it stays summary-less and a later run can retry it.</li>
  * </ul>
  *
+ * <p><b>Observability.</b> Every enrichment call records its outcome on
+ * the article (Flyway V4): {@code summaryStatus}
+ * (PENDING/SUCCEEDED/FAILED), {@code summaryAttempts} (one per enrich
+ * call for that article — HTTP retries inside the client do not count),
+ * the last sanitized error, model, prompt version, provider token
+ * usage and {@code summarizedAt}. The disabled/no-key path and
+ * already-summarized skips never touch this metadata.
+ * {@link #enrichmentStats()} aggregates it for the stats endpoint.
+ *
  * <p>Not {@code @Transactional} at the method level: LLM HTTP calls must
  * not hold a database transaction open. Each article is saved in its
  * own repository transaction.
@@ -41,17 +56,23 @@ public class SummaryService {
 
     private static final Logger log = LoggerFactory.getLogger(SummaryService.class);
 
+    /** Cap for the stored last-error message. */
+    static final int MAX_LAST_ERROR_LENGTH = 512;
+
     private final ArticleRepository articleRepository;
     private final LlmClient llmClient;
     private final LlmProperties properties;
+    private final Clock clock;
     private final AtomicBoolean disabledWarningLogged = new AtomicBoolean();
 
     public SummaryService(ArticleRepository articleRepository,
                           LlmClient llmClient,
-                          LlmProperties properties) {
+                          LlmProperties properties,
+                          Clock clock) {
         this.articleRepository = articleRepository;
         this.llmClient = llmClient;
         this.properties = properties;
+        this.clock = clock;
     }
 
     public boolean isEnabled() {
@@ -135,25 +156,112 @@ public class SummaryService {
     }
 
     /**
-     * Enriches a single article. Returns false on any LLM failure,
-     * leaving the summary null so a later batch retries it.
+     * Aggregate enrichment observability: counts by status, attempt and
+     * token totals, and the most recent successful summary time.
+     */
+    public EnrichmentStatsResponse enrichmentStats() {
+        long pending = 0;
+        long succeeded = 0;
+        long failed = 0;
+        for (ArticleRepository.StatusCount row : articleRepository.countBySummaryStatus()) {
+            switch (row.getStatus()) {
+                case PENDING -> pending = row.getCount();
+                case SUCCEEDED -> succeeded = row.getCount();
+                case FAILED -> failed = row.getCount();
+            }
+        }
+        ArticleRepository.EnrichmentTotals totals = articleRepository.enrichmentTotals();
+        return new EnrichmentStatsResponse(pending, succeeded, failed,
+                totals.getTotalAttempts(), totals.getTotalPromptTokens(),
+                totals.getTotalCompletionTokens(), totals.getLastSummarizedAt());
+    }
+
+    /**
+     * Enriches a single article and records the outcome metadata.
+     * Returns false on any LLM failure, leaving the summary null (and
+     * status FAILED) so a later batch retries it. Each call counts as
+     * exactly one attempt, however many HTTP retries happened inside.
      */
     private boolean enrichOne(Article article) {
         if (hasSummary(article)) {
             return true;
         }
+        article.setSummaryAttempts(article.getSummaryAttempts() + 1);
         try {
             LlmClient.LlmSummary result =
                     llmClient.summarize(article.getTitle(), article.getContent());
             article.setAiSummary(result.summary());
-            article.setTags(String.join(",", result.tags()));
+            article.setTags(normalizeTags(result.tags()));
+            article.setSummaryStatus(SummaryStatus.SUCCEEDED);
+            article.setSummaryLastError(null);
+            article.setSummaryModel(result.model() != null
+                    ? result.model() : properties.model());
+            article.setSummaryPromptVersion(result.promptVersion() != null
+                    ? result.promptVersion() : LlmClient.PROMPT_VERSION);
+            article.setPromptTokens(result.promptTokens());
+            article.setCompletionTokens(result.completionTokens());
+            article.setSummarizedAt(clock.instant());
             articleRepository.save(article);
             return true;
         } catch (RuntimeException e) {
-            // Message is key-free by construction (see LlmException).
-            log.warn("Failed to summarize article {}: {}", article.getId(), e.getMessage());
+            article.setSummaryStatus(SummaryStatus.FAILED);
+            article.setSummaryLastError(sanitizeError(e));
+            article.setSummaryModel(properties.model());
+            article.setSummaryPromptVersion(LlmClient.PROMPT_VERSION);
+            try {
+                articleRepository.save(article);
+            } catch (RuntimeException saveFailure) {
+                // Metadata persistence must not abort the batch either.
+                log.warn("Failed to record summary failure for article {}: {}",
+                        article.getId(), saveFailure.getMessage());
+            }
+            log.warn("Failed to summarize article {}: {}",
+                    article.getId(), article.getSummaryLastError());
             return false;
         }
+    }
+
+    /** Trim/lowercase/dedupe tags before storing them as a set. */
+    private static Set<String> normalizeTags(List<String> tags) {
+        Set<String> normalized = new LinkedHashSet<>();
+        if (tags != null) {
+            for (String tag : tags) {
+                if (tag == null) {
+                    continue;
+                }
+                String clean = tag.trim().toLowerCase(Locale.ROOT);
+                if (!clean.isEmpty()) {
+                    normalized.add(clean);
+                }
+            }
+        }
+        return normalized;
+    }
+
+    /**
+     * Makes an error message safe to store: strips the configured API
+     * key and anything key-shaped, collapses whitespace, caps length.
+     * LlmException messages are key-free by construction; this is
+     * defense in depth for unexpected runtime exceptions.
+     */
+    private String sanitizeError(RuntimeException e) {
+        String message = e.getMessage();
+        if (message == null || message.isBlank()) {
+            message = e.getClass().getSimpleName();
+        }
+        String apiKey = properties.apiKey();
+        if (apiKey != null && !apiKey.isBlank()) {
+            message = message.replace(apiKey, "[redacted]");
+        }
+        message = message
+                .replaceAll("(?i)bearer\\s+\\S+", "Bearer [redacted]")
+                .replaceAll("sk-[A-Za-z0-9_-]+", "[redacted]")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (message.length() > MAX_LAST_ERROR_LENGTH) {
+            message = message.substring(0, MAX_LAST_ERROR_LENGTH).trim();
+        }
+        return message;
     }
 
     private boolean hasSummary(Article article) {

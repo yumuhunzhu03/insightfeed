@@ -26,6 +26,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] Minimal web page for browsing articles (search, tag filter, pagination, fetch trigger)
 - [x] SSRF-hardened fetching (public-address-only hosts, per-redirect re-validation, streaming size cap)
 - [x] UTC instant timestamps, Flyway-managed schema (Hibernate validates only), Actuator health/info endpoints
+- [x] Tags in a real `article_tag` table (exact indexed tag filtering) and LLM enrichment observability (status, attempts, token usage, stats endpoint)
 
 ## Architecture
 
@@ -143,6 +144,8 @@ Cost controls: articles that already have a summary are never re-sent, each batc
 
 Transient provider failures (HTTP 429, 5xx, network/timeout) are retried up to `LLM_MAX_RETRIES` times (default 2) with exponential backoff and jitter, honoring `Retry-After` up to a 30s cap. Other 4xx responses and invalid-JSON replies are never retried.
 
+**Enrichment observability.** Every enrichment call records its outcome on the article: `summary_status` (`PENDING` / `SUCCEEDED` / `FAILED`), `summary_attempts` (one per enrich call for that article — HTTP retries inside a call do not count), the last sanitized error message (never the API key or provider body), the model, the prompt version (`v1`; bumped whenever the prompt wording changes), provider-reported prompt/completion token usage when available, and `summarized_at`. A `FAILED` article stays summary-less and is retried by the next batch; the disabled/no-key path never marks failures. Aggregates are exposed at `GET /api/articles/enrichment-stats` (counts by status, attempt/token totals, last summarized time; per-article errors are never returned). Tags are stored in the `article_tag` table, so `?tag=ai` matches the whole tag exactly instead of substring-matching tags like `said` or `available`.
+
 ## Security & Reliability
 
 Feed URLs are user-supplied, so fetching is treated as an SSRF surface:
@@ -173,12 +176,18 @@ instants in the viewer's local timezone.
 databases spell identity/boolean/timestamp-with-time-zone types
 differently. V1 is the baseline schema (including indexes on
 `source_id`, `published_at`, `fetched_at`); V2 switches article
-timestamps to UTC-instant semantics.
+timestamps to UTC-instant semantics; V3 moves tags from the
+comma-separated `article.tags` column into the `article_tag` table
+(splitting/trimming/lowercasing/deduplicating existing values, then
+dropping the column); V4 adds the enrichment observability columns
+and backfills `summary_status=SUCCEEDED` for articles that already
+have a summary (their token usage / summarized-at were never
+recorded and stay `NULL`).
 
 **Upgrading an existing database** (created before Flyway by Hibernate
 `ddl-auto: update`): just start the new version.
-`baseline-on-migrate` baselines the existing schema at V1 and V2 then
-applies on top. One caveat: pre-V2 article timestamps were wall-clock
+`baseline-on-migrate` baselines the existing schema at V1 and V2–V4
+then apply on top. One caveat: pre-V2 article timestamps were wall-clock
 in the old server's timezone. If that server ran in UTC (the Docker
 image does), existing values are already correct; if it ran in another
 timezone, old values are off by that offset and are not rewritten,
@@ -230,6 +239,7 @@ JRE runtime image ships no curl/wget.
 | `GET` | `/api/articles/{id}` | Get an article |
 | `POST` | `/api/articles/enrich` | LLM-summarize articles missing summaries (batch-limited) |
 | `POST` | `/api/articles/{id}/enrich` | LLM-summarize one article |
+| `GET` | `/api/articles/enrichment-stats` | Enrichment counts by status, attempt/token totals, last summarized time |
 | `GET` | `/api/digest/daily?date=&limit=` | Daily digest: top articles, tag frequencies, per-source counts |
 | `GET` | `/actuator/health` | Health status only (`{"status":"UP"}`), no details |
 | `GET` | `/actuator/info` | App name and version |
@@ -269,8 +279,9 @@ src/main/java/com/yumu/insightfeed
 - [x] Minimal article browsing page
 - [x] Security & reliability round: SSRF guard with per-redirect re-validation, streaming feed size cap, global fetch-all LLM budget, transient-failure LLM retries with backoff
 - [x] Engineering round: UTC instant timestamps, Flyway migrations + Hibernate validate, article indexes, Actuator health/info with Compose healthcheck
+- [x] Tag table refactor (exact tag filtering) and LLM enrichment observability (status/attempts/token usage + stats endpoint)
 - [ ] Redis cache for hot articles (optional)
-- [ ] Tag table refactor (replace comma-separated tags), Testcontainers MySQL integration tests
+- [ ] Testcontainers MySQL integration tests (MySQL migrations are reviewed but not yet executed against a live MySQL)
 
 ## License
 

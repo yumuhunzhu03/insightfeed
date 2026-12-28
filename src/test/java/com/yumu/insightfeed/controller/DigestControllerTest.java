@@ -42,7 +42,7 @@ class DigestControllerTest {
         // 2026-12-27 12:00 in Asia/Shanghai.
         article.setPublishedAt(Instant.parse("2026-12-27T04:00:00Z"));
         article.setAiSummary("A story for the digest.");
-        article.setTags("ai,digest");
+        article.setTags(java.util.Set.of("ai", "digest"));
         articleRepository.save(article);
     }
 

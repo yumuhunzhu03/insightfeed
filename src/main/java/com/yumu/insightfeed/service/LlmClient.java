@@ -12,6 +12,14 @@ import java.util.List;
 public interface LlmClient {
 
     /**
+     * Version of the summarization prompt. Bump this whenever the
+     * system/user prompt wording changes, so stored summaries can be
+     * attributed to the prompt that produced them
+     * ({@code article.summary_prompt_version}).
+     */
+    String PROMPT_VERSION = "v1";
+
+    /**
      * Summarizes one article.
      *
      * @param title   article title
@@ -21,7 +29,19 @@ public interface LlmClient {
      */
     LlmSummary summarize(String title, String content);
 
-    /** Parsed, validated LLM output. */
-    record LlmSummary(String summary, List<String> tags) {
+    /**
+     * Parsed, validated LLM output plus observability metadata:
+     * the model that answered, the prompt version used, and the
+     * provider-reported token usage ({@code null} when the provider
+     * does not report usage).
+     */
+    record LlmSummary(String summary, List<String> tags, String model,
+                      String promptVersion, Integer promptTokens,
+                      Integer completionTokens) {
+
+        /** Convenience for stubs/tests that only care about the text. */
+        public LlmSummary(String summary, List<String> tags) {
+            this(summary, tags, null, PROMPT_VERSION, null, null);
+        }
     }
 }

@@ -17,6 +17,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,7 +59,9 @@ class ArticleEnrichControllerTest {
         article = articleRepository.save(article);
         when(llmClient.summarize(anyString(), anyString()))
                 .thenReturn(new LlmClient.LlmSummary(
-                        "Agents browse more reliably now.", List.of("ai", "agents", "browsing")));
+                        "Agents browse more reliably now.",
+                        List.of("ai", "agents", "browsing"),
+                        "deepseek-chat", "v1", 90, 30));
     }
 
     @Test
@@ -76,9 +79,28 @@ class ArticleEnrichControllerTest {
         mockMvc.perform(post("/api/articles/{id}/enrich", article.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.aiSummary").value("Agents browse more reliably now."))
-                .andExpect(jsonPath("$.tags[0]").value("ai"))
+                // Tags are a stored set, exposed sorted.
+                .andExpect(jsonPath("$.tags[0]").value("agents"))
+                .andExpect(jsonPath("$.tags[1]").value("ai"))
                 .andExpect(jsonPath("$.tags[2]").value("browsing"))
                 .andExpect(jsonPath("$.sourceName").value("Sample Tech Feed"));
+    }
+
+    @Test
+    void enrichmentStatsAggregatesWithoutErrorDetails() throws Exception {
+        mockMvc.perform(post("/api/articles/enrich"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/articles/enrichment-stats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pending").value(0))
+                .andExpect(jsonPath("$.succeeded").value(1))
+                .andExpect(jsonPath("$.failed").value(0))
+                .andExpect(jsonPath("$.totalAttempts").value(1))
+                .andExpect(jsonPath("$.totalPromptTokens").value(90))
+                .andExpect(jsonPath("$.totalCompletionTokens").value(30))
+                .andExpect(jsonPath("$.lastSummarizedAt").exists())
+                .andExpect(jsonPath("$.summaryLastError").doesNotExist());
     }
 
     @Test

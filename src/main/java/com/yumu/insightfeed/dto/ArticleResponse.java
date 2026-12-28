@@ -3,7 +3,6 @@ package com.yumu.insightfeed.dto;
 import com.yumu.insightfeed.model.Article;
 
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -29,12 +28,9 @@ public record ArticleResponse(
     static final int EXCERPT_MAX_LENGTH = 280;
 
     public static ArticleResponse from(Article article) {
-        List<String> tags = article.getTags() == null || article.getTags().isBlank()
-                ? List.of()
-                : Arrays.stream(article.getTags().split(","))
-                        .map(String::trim)
-                        .filter(t -> !t.isEmpty())
-                        .toList();
+        // Tags are a set in storage; expose them sorted so the API
+        // shape is deterministic.
+        List<String> tags = article.getTags().stream().sorted().toList();
         return new ArticleResponse(
                 article.getId(),
                 article.getSource().getId(),

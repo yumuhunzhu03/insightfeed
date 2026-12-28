@@ -114,6 +114,43 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
+    void summarizeCapturesUsageModelAndPromptVersion() throws Exception {
+        String body = objectMapper.writeValueAsString(java.util.Map.of(
+                "model", "deepseek-chat",
+                "choices", List.of(java.util.Map.of(
+                        "message", java.util.Map.of("content",
+                                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"))),
+                "usage", java.util.Map.of(
+                        "prompt_tokens", 123,
+                        "completion_tokens", 45,
+                        "total_tokens", 168)));
+        HttpClient httpClient = mock(HttpClient.class);
+        OpenAiCompatibleLlmClient client = clientReturning(200, body, httpClient);
+
+        LlmClient.LlmSummary result = client.summarize("Title", "content");
+
+        assertThat(result.model()).isEqualTo("deepseek-chat");
+        assertThat(result.promptVersion()).isEqualTo(LlmClient.PROMPT_VERSION);
+        assertThat(result.promptTokens()).isEqualTo(123);
+        assertThat(result.completionTokens()).isEqualTo(45);
+    }
+
+    @Test
+    void summarizeWithoutUsageReportsNullTokens() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        OpenAiCompatibleLlmClient client = clientReturning(200, chatResponse(
+                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), httpClient);
+
+        LlmClient.LlmSummary result = client.summarize("Title", "content");
+
+        assertThat(result.promptTokens()).isNull();
+        assertThat(result.completionTokens()).isNull();
+        // Model falls back to the configured model name.
+        assertThat(result.model()).isEqualTo("deepseek-chat");
+        assertThat(result.promptVersion()).isEqualTo(LlmClient.PROMPT_VERSION);
+    }
+
+    @Test
     void summarizeToleratesCodeFencedJson() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         OpenAiCompatibleLlmClient client = clientReturning(200, chatResponse(

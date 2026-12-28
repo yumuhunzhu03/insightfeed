@@ -132,7 +132,7 @@ class RssFetchServiceTest {
         LlmProperties properties = new LlmProperties(true, "sk-fake",
                 "https://api.deepseek.com", "deepseek-chat", 30_000, true, 2, 2, 500);
         SummaryService summaryService =
-                new SummaryService(articleRepository, counting, properties);
+                new SummaryService(articleRepository, counting, properties, java.time.Clock.systemUTC());
         RssFetchService service =
                 new RssFetchService(sourceRepository, articleRepository, stub, summaryService, Clock.systemUTC());
 
@@ -206,6 +206,6 @@ class RssFetchServiceTest {
         LlmClient neverCalled = (title, content) -> {
             throw new AssertionError("LLM must not be called without an API key");
         };
-        return new SummaryService(articleRepository, neverCalled, properties);
+        return new SummaryService(articleRepository, neverCalled, properties, java.time.Clock.systemUTC());
     }
 }

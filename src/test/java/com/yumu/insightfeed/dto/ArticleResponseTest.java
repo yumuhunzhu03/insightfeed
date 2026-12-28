@@ -31,6 +31,16 @@ class ArticleResponseTest {
     }
 
     @Test
+    void tagsAreExposedSorted() {
+        Article article = articleWithContent("body");
+        article.setTags(java.util.Set.of("llm", "ai", "agents"));
+        assertThat(ArticleResponse.from(article).tags())
+                .containsExactly("agents", "ai", "llm");
+        assertThat(ArticleResponse.from(articleWithContent("body")).tags())
+                .isEmpty();
+    }
+
+    @Test
     void excerptTruncatesLongContentOnWordBoundary() {
         String longContent = "word ".repeat(200).trim();
         String excerpt = ArticleResponse.from(articleWithContent(longContent)).excerpt();

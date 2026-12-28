@@ -132,7 +132,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
             int status = response.statusCode();
             if (status == 200) {
                 // Parse failures are not retried: same reply, same failure.
-                return parseSummaryJson(extractMessageContent(response.body()));
+                return parseChatResponse(response.body());
             }
             boolean transientStatus = status == 429 || status >= 500;
             if (!transientStatus || attempt >= maxRetries) {
@@ -218,8 +218,12 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         return prompt.toString();
     }
 
-    /** Extracts choices[0].message.content from a chat-completions reply. */
-    private String extractMessageContent(String responseBody) {
+    /**
+     * Parses a chat-completions reply: the message content (summary
+     * JSON) plus observability metadata — the model that answered and
+     * the provider-reported token usage, when present.
+     */
+    private LlmSummary parseChatResponse(String responseBody) {
         JsonNode root;
         try {
             root = objectMapper.readTree(responseBody);
@@ -230,7 +234,23 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         if (!content.isTextual() || content.asText().isBlank()) {
             throw new LlmException("LLM response contained no message content");
         }
-        return content.asText();
+        LlmSummary parsed = parseSummaryJson(content.asText());
+        String model = root.path("model").asText("");
+        JsonNode usage = root.path("usage");
+        return new LlmSummary(parsed.summary(), parsed.tags(),
+                model.isBlank() ? properties.model() : model,
+                PROMPT_VERSION,
+                tokenCount(usage, "prompt_tokens", "input_tokens"),
+                tokenCount(usage, "completion_tokens", "output_tokens"));
+    }
+
+    /** Reads a token count from the usage object; null when unreported. */
+    private static Integer tokenCount(JsonNode usage, String primary, String fallback) {
+        JsonNode node = usage.path(primary);
+        if (!node.isNumber()) {
+            node = usage.path(fallback);
+        }
+        return node.isNumber() ? node.intValue() : null;
     }
 
     /**
@@ -257,7 +277,8 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         if (tags.isEmpty()) {
             throw new LlmException("LLM summary JSON had no usable tags");
         }
-        return new LlmSummary(summary, tags);
+        return new LlmSummary(summary, tags, properties.model(),
+                PROMPT_VERSION, null, null);
     }
 
     private String extractJsonObject(String text) {

@@ -12,7 +12,6 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -127,10 +126,10 @@ public class DigestService {
     }
 
     private List<String> tagsOf(Article article) {
-        if (article.getTags() == null || article.getTags().isBlank()) {
-            return List.of();
-        }
-        return Arrays.stream(article.getTags().split(","))
+        // Tags are stored normalized (trimmed, lowercase, deduplicated
+        // as a set); the mapping below is just belt-and-braces for any
+        // legacy rows.
+        return article.getTags().stream()
                 .map(t -> t.trim().toLowerCase())
                 .filter(t -> !t.isEmpty())
                 .distinct()

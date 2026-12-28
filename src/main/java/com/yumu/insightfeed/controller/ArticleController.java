@@ -1,6 +1,7 @@
 package com.yumu.insightfeed.controller;
 
 import com.yumu.insightfeed.dto.ArticleResponse;
+import com.yumu.insightfeed.dto.EnrichmentStatsResponse;
 import com.yumu.insightfeed.dto.EnrichResultResponse;
 import com.yumu.insightfeed.service.ArticleService;
 import com.yumu.insightfeed.service.SummaryService;
@@ -38,6 +39,13 @@ public class ArticleController {
             @PageableDefault(size = 20, sort = "publishedAt", direction = Sort.Direction.DESC)
             Pageable pageable) {
         return service.search(keyword, tag, pageable);
+    }
+
+    @GetMapping("/enrichment-stats")
+    @Operation(summary = "Aggregate LLM enrichment stats: counts by status, "
+            + "attempt/token totals, last summarized time (no per-article errors)")
+    public EnrichmentStatsResponse enrichmentStats() {
+        return summaryService.enrichmentStats();
     }
 
     @GetMapping("/{id}")
