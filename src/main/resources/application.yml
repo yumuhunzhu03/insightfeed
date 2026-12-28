@@ -1,6 +1,11 @@
 spring:
   application:
     name: insightfeed
+  data:
+    web:
+      pageable:
+        # Hard cap on ?size= for paged endpoints (article list).
+        max-page-size: 100
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:insightfeed}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
     username: ${DB_USERNAME:insightfeed}
@@ -35,7 +40,12 @@ insightfeed:
     # Enrich newly fetched articles right after each fetch run.
     auto-enrich: ${LLM_AUTO_ENRICH:true}
     # Cost cap: max articles sent to the LLM per batch / fetch run.
+    # For fetch-all this is a global budget across all sources.
     batch-limit: ${LLM_BATCH_LIMIT:20}
+    # Retries for transient LLM failures (429 / 5xx / network), with
+    # exponential backoff + jitter; other 4xx are never retried.
+    max-retries: ${LLM_MAX_RETRIES:2}
+    retry-backoff-ms: ${LLM_RETRY_BACKOFF_MS:500}
   # RSS fetching: hourly by default, manual trigger via POST /api/sources/{id}/fetch
   fetch:
     scheduling-enabled: ${FETCH_SCHEDULING_ENABLED:true}
@@ -43,6 +53,14 @@ insightfeed:
     connect-timeout-ms: ${FETCH_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${FETCH_READ_TIMEOUT_MS:10000}
     user-agent: "InsightFeed/0.1 (+https://github.com/yumuhunzhu03/insightfeed)"
+    # SSRF guard: feed hosts must resolve to public addresses only.
+    # Set true ONLY for local development against a local feed;
+    # never on a public deployment.
+    allow-private-addresses: ${FETCH_ALLOW_PRIVATE_ADDRESSES:false}
+    # Redirects are followed manually and re-validated per hop.
+    max-redirects: ${FETCH_MAX_REDIRECTS:3}
+    # Feed bodies are streamed and aborted past this size (5 MB).
+    max-feed-bytes: ${FETCH_MAX_FEED_BYTES:5242880}
   # Daily digest: which timezone defines a digest day / "today"
   digest:
     timezone: ${DIGEST_TIMEZONE:Asia/Shanghai}

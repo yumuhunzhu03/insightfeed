@@ -11,6 +11,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -69,6 +73,24 @@ class FeedSourceControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createWithPrivateOrNonHttpUrlReturns400() throws Exception {
+        for (String url : List.of(
+                "http://127.0.0.1:8080/admin",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://localhost/feed",
+                "ftp://example.com/feed",
+                "https://user:secret@example.com/feed")) {
+            String body = objectMapper.writeValueAsString(
+                    new FeedSourceRequest("Bad", url, "tech", true));
+            mockMvc.perform(post("/api/sources")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(repository.count()).isZero();
     }
 
     @Test

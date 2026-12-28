@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.util.List;
 
 @Service
@@ -16,9 +17,11 @@ import java.util.List;
 public class FeedSourceService {
 
     private final FeedSourceRepository repository;
+    private final FeedUrlValidator urlValidator;
 
-    public FeedSourceService(FeedSourceRepository repository) {
+    public FeedSourceService(FeedSourceRepository repository, FeedUrlValidator urlValidator) {
         this.repository = repository;
+        this.urlValidator = urlValidator;
     }
 
     @Transactional(readOnly = true)
@@ -34,6 +37,7 @@ public class FeedSourceService {
     }
 
     public FeedSourceResponse create(FeedSourceRequest request) {
+        validateUrl(request.url());
         if (repository.existsByUrl(request.url())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "A feed source with this URL already exists");
@@ -44,6 +48,7 @@ public class FeedSourceService {
     }
 
     public FeedSourceResponse update(Long id, FeedSourceRequest request) {
+        validateUrl(request.url());
         FeedSource source = findOrThrow(id);
         if (!source.getUrl().equals(request.url()) && repository.existsByUrl(request.url())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -58,6 +63,20 @@ public class FeedSourceService {
 
     public void delete(Long id) {
         repository.delete(findOrThrow(id));
+    }
+
+    /**
+     * Fail-fast SSRF syntax check (no DNS): http/https only, no
+     * credentials, no literal private/loopback hosts. Hostname
+     * resolution is checked again at fetch time, when DNS answers
+     * are current — see {@link FeedUrlValidator}.
+     */
+    private void validateUrl(String url) {
+        try {
+            urlValidator.validateForStorage(url);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
     }
 
     private FeedSource findOrThrow(Long id) {

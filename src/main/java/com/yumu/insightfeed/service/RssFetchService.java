@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -45,9 +46,12 @@ import java.util.Set;
  * its {@link FetchResultResponse} instead of aborting the whole run.
  *
  * <p>After storing, newly saved articles are handed to
- * {@link SummaryService#enrichNewArticles} for LLM summarization. That
- * step is batch-limited and a no-op without an API key, and it can never
- * fail the fetch itself.
+ * {@link SummaryService#enrichNewArticles} for LLM summarization. The
+ * batch limit is a global budget per fetch run: fetch-all enriches at
+ * most {@code insightfeed.llm.batch-limit} articles across all sources
+ * combined (in deterministic fetch order: sources by id, then feed
+ * entry order), not that many per source. Enrichment is a no-op
+ * without an API key and can never fail the fetch itself.
  */
 @Service
 public class RssFetchService {
@@ -77,30 +81,61 @@ public class RssFetchService {
         return fetchSource(source);
     }
 
-    /** Fetches every enabled source; disabled sources are skipped entirely. */
+    /**
+     * Fetches every enabled source; disabled sources are skipped
+     * entirely. Sources run in id order so the run is deterministic.
+     *
+     * <p>LLM enrichment happens once, after all sources are fetched,
+     * over the combined list of new articles — so the batch limit is
+     * a global budget for the whole run (manual and scheduled alike),
+     * not a per-source allowance. Fetch results and counts are
+     * unaffected by enrichment outcomes.
+     */
     public List<FetchResultResponse> fetchAllEnabled() {
-        return sourceRepository.findByEnabledTrue().stream()
-                .map(this::fetchSource)
+        List<FeedSource> sources = sourceRepository.findByEnabledTrue().stream()
+                .sorted(Comparator.comparing(FeedSource::getId))
                 .toList();
+        List<FetchResultResponse> results = new ArrayList<>();
+        List<Article> allSaved = new ArrayList<>();
+        for (FeedSource source : sources) {
+            FetchOutcome outcome = fetchInternal(source);
+            results.add(outcome.result());
+            allSaved.addAll(outcome.savedArticles());
+        }
+        enrichQuietly(allSaved);
+        return results;
     }
 
     /**
-     * Fetches a single source. Never throws for feed/network problems —
-     * they are returned as an error result so other sources still run.
+     * Fetches a single source (manual trigger), enriching up to the
+     * batch limit of its new articles. Never throws for feed/network
+     * problems — they are returned as an error result.
      */
     public FetchResultResponse fetchSource(FeedSource source) {
+        FetchOutcome outcome = fetchInternal(source);
+        enrichQuietly(outcome.savedArticles());
+        return outcome.result();
+    }
+
+    /** One source's fetch result plus the articles it newly stored. */
+    private record FetchOutcome(FetchResultResponse result, List<Article> savedArticles) {
+    }
+
+    private FetchOutcome fetchInternal(FeedSource source) {
         try (InputStream input = contentFetcher.fetch(source.getUrl())) {
             SyndFeed feed = new SyndFeedInput().build(new XmlReader(input));
             return storeEntries(source, feed.getEntries());
         } catch (Exception e) {
-            log.warn("Failed to fetch feed source {} ({}): {}",
-                    source.getId(), source.getUrl(), e.getMessage());
-            return FetchResultResponse.failure(source.getId(), source.getName(),
-                    e.getClass().getSimpleName() + ": " + e.getMessage());
+            // Source id only: the stored URL is not echoed into logs.
+            log.warn("Failed to fetch feed source {}: {}", source.getId(), e.getMessage());
+            return new FetchOutcome(
+                    FetchResultResponse.failure(source.getId(), source.getName(),
+                            e.getClass().getSimpleName() + ": " + e.getMessage()),
+                    List.of());
         }
     }
 
-    private FetchResultResponse storeEntries(FeedSource source, List<SyndEntry> entries) {
+    private FetchOutcome storeEntries(FeedSource source, List<SyndEntry> entries) {
         int skippedCount = 0;
         List<Article> saved = new ArrayList<>();
         // Also dedupe within this batch: a feed can list the same story twice.
@@ -122,9 +157,10 @@ public class RssFetchService {
 
         log.info("Fetched source {} ({}): {} entries, {} new, {} skipped",
                 source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
-        enrichQuietly(saved);
-        return FetchResultResponse.success(
-                source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
+        return new FetchOutcome(
+                FetchResultResponse.success(source.getId(), source.getName(),
+                        entries.size(), saved.size(), skippedCount),
+                saved);
     }
 
     /** LLM enrichment must never fail a fetch that already stored articles. */

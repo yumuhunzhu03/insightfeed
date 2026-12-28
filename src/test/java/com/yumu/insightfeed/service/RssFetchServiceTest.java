@@ -114,6 +114,54 @@ class RssFetchServiceTest {
     }
 
     @Test
+    void fetchAllEnrichmentBudgetIsGlobalAcrossSources() {
+        // A second enabled source with its own distinct articles.
+        sourceRepository.save(new FeedSource(
+                "Second Feed", "https://example.com/second.xml", "tech"));
+        FeedContentFetcher stub = url -> url.endsWith("second.xml")
+                ? new ByteArrayInputStream(secondFeedXml().getBytes(StandardCharsets.UTF_8))
+                : new ClassPathResource("sample-feed.xml").getInputStream();
+
+        AtomicInteger llmCalls = new AtomicInteger();
+        LlmClient counting = (title, content) -> {
+            llmCalls.incrementAndGet();
+            return new LlmClient.LlmSummary("Summary.", List.of("ai"));
+        };
+        // Batch limit 2: previously this meant 2 per source (4 total).
+        LlmProperties properties = new LlmProperties(true, "sk-fake",
+                "https://api.deepseek.com", "deepseek-chat", 30_000, true, 2, 2, 500);
+        SummaryService summaryService =
+                new SummaryService(articleRepository, counting, properties);
+        RssFetchService service =
+                new RssFetchService(sourceRepository, articleRepository, stub, summaryService);
+
+        List<FetchResultResponse> results = service.fetchAllEnabled();
+
+        assertThat(results).hasSize(2);
+        assertThat(results).allSatisfy(r -> assertThat(r.error()).isNull());
+        assertThat(articleRepository.count()).isEqualTo(6);
+        // Global budget: at most batchLimit enrichments for the whole run.
+        assertThat(llmCalls.get()).isEqualTo(2);
+        assertThat(articleRepository.findAll().stream()
+                .filter(a -> a.getAiSummary() != null).count()).isEqualTo(2);
+    }
+
+    private String secondFeedXml() {
+        StringBuilder items = new StringBuilder();
+        for (int i = 1; i <= 3; i++) {
+            items.append("<item><title>Second story ").append(i).append("</title>")
+                    .append("<link>https://example.com/second-").append(i).append("</link>")
+                    .append("<description>Body ").append(i).append("</description>")
+                    .append("<pubDate>Sun, 27 Dec 2026 0").append(i)
+                    .append(":00:00 GMT</pubDate></item>");
+        }
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<rss version=\"2.0\"><channel><title>Second</title>"
+                + "<link>https://example.com/</link><description>d</description>"
+                + items + "</channel></rss>";
+    }
+
+    @Test
     void invalidFeedReturnsErrorInsteadOfThrowing() {
         FeedContentFetcher brokenStub = url -> new ByteArrayInputStream(
                 "this is not xml".getBytes(StandardCharsets.UTF_8));
@@ -153,7 +201,7 @@ class RssFetchServiceTest {
     /** Enrichment disabled (no API key), so fetch tests stay offline. */
     private SummaryService disabledSummaryService() {
         LlmProperties properties = new LlmProperties(
-                true, "", "https://api.deepseek.com", "deepseek-chat", 30_000, true, 20);
+                true, "", "https://api.deepseek.com", "deepseek-chat", 30_000, true, 20, 2, 500);
         LlmClient neverCalled = (title, content) -> {
             throw new AssertionError("LLM must not be called without an API key");
         };

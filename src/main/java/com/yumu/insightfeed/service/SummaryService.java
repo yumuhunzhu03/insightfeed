@@ -25,7 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>Articles that already have a summary are always skipped, so
  *       re-running enrichment never pays twice for the same article.</li>
  *   <li>Batch and post-fetch enrichment are capped at
- *       {@code insightfeed.llm.batch-limit} articles per run.</li>
+ *       {@code insightfeed.llm.batch-limit} articles per run. For
+ *       fetch-all the caller passes the whole run's new articles in
+ *       one list, so the cap is a global budget across sources.</li>
  *   <li>One article failing (provider error, bad JSON) never aborts the
  *       batch; it stays summary-less and a later run can retry it.</li>
  * </ul>
@@ -72,9 +74,11 @@ public class SummaryService {
 
     /**
      * Enriches newly fetched articles right after a fetch run, when
-     * {@code auto-enrich} is on. Bounded by the same batch limit, so a
-     * fetch endpoint's latency stays predictable; any remainder is
-     * picked up by the next manual/scheduled enrichment.
+     * {@code auto-enrich} is on. At most {@code batch-limit} articles
+     * from the given list are enriched, in list order — fetch-all
+     * passes every source's new articles in one list, making the
+     * limit a global per-run budget. Any remainder is picked up by
+     * the next manual/scheduled enrichment.
      */
     public EnrichResultResponse enrichNewArticles(List<Article> newArticles) {
         if (!properties.autoEnrich() || newArticles.isEmpty()) {

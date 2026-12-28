@@ -49,7 +49,7 @@ class SummaryServiceTest {
 
     private LlmProperties properties(String apiKey, boolean autoEnrich, int batchLimit) {
         return new LlmProperties(true, apiKey, "https://api.deepseek.com",
-                "deepseek-chat", 30_000, autoEnrich, batchLimit);
+                "deepseek-chat", 30_000, autoEnrich, batchLimit, 2, 500);
     }
 
     private SummaryService service(LlmClient client, LlmProperties properties) {

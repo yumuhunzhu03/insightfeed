@@ -5,18 +5,23 @@ import com.yumu.insightfeed.config.LlmProperties;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.io.IOException;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Flow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -32,7 +37,7 @@ class OpenAiCompatibleLlmClientTest {
 
     private LlmProperties properties() {
         return new LlmProperties(true, FAKE_KEY, "https://api.deepseek.com/",
-                "deepseek-chat", 30_000, true, 20);
+                "deepseek-chat", 30_000, true, 20, 2, 500);
     }
 
     @SuppressWarnings("unchecked")
@@ -44,6 +49,39 @@ class OpenAiCompatibleLlmClientTest {
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(response);
         return new OpenAiCompatibleLlmClient(properties(), objectMapper, httpClient);
+    }
+
+    @SuppressWarnings("unchecked")
+    private HttpResponse<String> response(int status, String body, String retryAfter) {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(status);
+        when(response.body()).thenReturn(body);
+        Map<String, List<String>> headers = retryAfter == null
+                ? Map.of() : Map.of("Retry-After", List.of(retryAfter));
+        when(response.headers()).thenReturn(HttpHeaders.of(headers, (name, value) -> true));
+        return response;
+    }
+
+    /**
+     * Client whose HttpClient replays the given outcomes (responses or
+     * IOExceptions) in order; retry sleeps are recorded, never real.
+     * Jitter is fixed at 0 so backoff delays are exact.
+     */
+    @SuppressWarnings("unchecked")
+    private OpenAiCompatibleLlmClient retryingClient(HttpClient httpClient,
+                                                     List<Long> sleeps,
+                                                     Object... outcomes) throws Exception {
+        var stubbing = when(httpClient.send(any(HttpRequest.class),
+                any(HttpResponse.BodyHandler.class)));
+        for (Object outcome : outcomes) {
+            if (outcome instanceof IOException io) {
+                stubbing = stubbing.thenThrow(io);
+            } else {
+                stubbing = stubbing.thenReturn((HttpResponse<String>) outcome);
+            }
+        }
+        return new OpenAiCompatibleLlmClient(properties(), objectMapper, httpClient,
+                sleeps::add, () -> 0.0);
     }
 
     private String chatResponse(String messageContent) throws Exception {
@@ -131,6 +169,112 @@ class OpenAiCompatibleLlmClientTest {
                 .isInstanceOf(LlmException.class)
                 .hasMessageContaining("401")
                 .hasMessageNotContaining(FAKE_KEY);
+    }
+
+    @Test
+    void retriesAfter429ThenSucceeds() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(429, "rate limited", null),
+                response(200, chatResponse(
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+
+        LlmClient.LlmSummary result = client.summarize("Title", "content");
+
+        assertThat(result.summary()).isEqualTo("Recovered.");
+        verify(httpClient, times(2)).send(any(HttpRequest.class), any());
+        // Base backoff 500ms * 2^0, jitter fixed at 0.
+        assertThat(sleeps).containsExactly(500L);
+    }
+
+    @Test
+    void retriesAfter500sWithExponentialBackoff() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(500, "boom", null),
+                response(503, "boom", null),
+                response(200, chatResponse(
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+
+        assertThat(client.summarize("Title", "content").summary()).isEqualTo("Recovered.");
+        verify(httpClient, times(3)).send(any(HttpRequest.class), any());
+        assertThat(sleeps).containsExactly(500L, 1000L);
+    }
+
+    @Test
+    void retryAfterHeaderIsHonoredAndCapped() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(429, "rate limited", "120"),
+                response(200, chatResponse(
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+
+        client.summarize("Title", "content");
+
+        // 120s requested, capped at 30s; recorded, not actually slept.
+        assertThat(sleeps).containsExactly(30_000L);
+    }
+
+    @Test
+    void retriesAfterNetworkFailure() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                new IOException("connection reset"),
+                response(200, chatResponse(
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+
+        assertThat(client.summarize("Title", "content").summary()).isEqualTo("Recovered.");
+        verify(httpClient, times(2)).send(any(HttpRequest.class), any());
+    }
+
+    @Test
+    void doesNotRetryOther4xx() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(400, "bad request " + FAKE_KEY, null));
+
+        assertThatThrownBy(() -> client.summarize("Title", "content"))
+                .isInstanceOf(LlmException.class)
+                .hasMessageContaining("400")
+                .hasMessageNotContaining(FAKE_KEY);
+        verify(httpClient, times(1)).send(any(HttpRequest.class), any());
+        assertThat(sleeps).isEmpty();
+    }
+
+    @Test
+    void doesNotRetryInvalidJson() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(200, chatResponse("Sorry, I cannot do that."), null));
+
+        assertThatThrownBy(() -> client.summarize("Title", "content"))
+                .isInstanceOf(LlmException.class);
+        verify(httpClient, times(1)).send(any(HttpRequest.class), any());
+        assertThat(sleeps).isEmpty();
+    }
+
+    @Test
+    void retriesExhaustedThrows() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        List<Long> sleeps = new ArrayList<>();
+        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
+                response(500, "boom", null),
+                response(500, "boom", null),
+                response(500, "boom", null));
+
+        assertThatThrownBy(() -> client.summarize("Title", "content"))
+                .isInstanceOf(LlmException.class)
+                .hasMessageContaining("500")
+                .hasMessageNotContaining(FAKE_KEY);
+        // 1 initial attempt + maxRetries (2) retries.
+        verify(httpClient, times(3)).send(any(HttpRequest.class), any());
+        assertThat(sleeps).containsExactly(500L, 1000L);
     }
 
     /** Drains a request body publisher into a string for assertions. */

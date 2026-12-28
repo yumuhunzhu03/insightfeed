@@ -10,8 +10,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,6 +44,9 @@ class DigestServiceTest {
 
     @Autowired
     private FeedSourceRepository sourceRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private FeedSource sourceA;
     private FeedSource sourceB;
@@ -98,11 +101,11 @@ class DigestServiceTest {
     @Test
     void undatedArticleFallsBackToFetchedAt() throws Exception {
         Article undated = save(sourceA, "Undated entry", null, null, null);
-        // fetchedAt has no setter (@PrePersist sets it); pin it via reflection.
-        Field fetchedAt = Article.class.getDeclaredField("fetchedAt");
-        fetchedAt.setAccessible(true);
-        fetchedAt.set(undated, stored("2026-12-27T02:00:00Z")); // 10:00 Shanghai
-        articleRepository.save(undated);
+        // fetchedAt has no setter and its column is updatable=false, so
+        // pin it directly in the database: 10:00 Shanghai on DAY.
+        jdbcTemplate.update("UPDATE article SET fetched_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(stored("2026-12-27T02:00:00Z")),
+                undated.getId());
 
         DailyDigestResponse digest = digestService.dailyDigest(DAY, null);
 

@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yumu.insightfeed.config.LlmProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +22,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.DoubleSupplier;
 
 /**
  * {@link LlmClient} for OpenAI-compatible chat-completions APIs
@@ -32,6 +36,12 @@ import java.util.Set;
  * and digest stay consistent. Parsing is defensive: code fences and
  * stray prose around the JSON are tolerated, fields are validated and
  * length-capped, and tags are normalized to short lowercase tokens.
+ *
+ * <p>Transient failures — HTTP 429, HTTP 5xx, and network/timeout
+ * errors — are retried up to {@code insightfeed.llm.max-retries}
+ * times with exponential backoff and jitter, honoring a
+ * {@code Retry-After} header up to a cap. Other 4xx responses and
+ * invalid-JSON replies are never retried: they would fail identically.
  *
  * <p>The API key is sent only in the Authorization header. It is never
  * logged and never included in exception messages; provider error
@@ -52,9 +62,22 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
             {"summary": "<1-2 sentence summary in English>", "tags": ["<tag1>", "<tag2>", "<tag3>"]}
             Exactly 3 tags: short, lowercase, single words or hyphenated phrases.""";
 
+    private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleLlmClient.class);
+
+    /** Cap on an honored Retry-After delay, however large the header. */
+    static final long MAX_RETRY_AFTER_MS = 30_000;
+
+    /** Sleep seam so retry tests record delays instead of waiting. */
+    @FunctionalInterface
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
+    }
+
     private final LlmProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final Sleeper sleeper;
+    private final DoubleSupplier jitter;
 
     @Autowired
     public OpenAiCompatibleLlmClient(LlmProperties properties, ObjectMapper objectMapper) {
@@ -66,9 +89,18 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     /** Package-private so tests can inject a stubbed HttpClient. */
     OpenAiCompatibleLlmClient(LlmProperties properties, ObjectMapper objectMapper,
                               HttpClient httpClient) {
+        this(properties, objectMapper, httpClient, Thread::sleep,
+                () -> ThreadLocalRandom.current().nextDouble());
+    }
+
+    /** Package-private so retry tests can fake sleeping and jitter. */
+    OpenAiCompatibleLlmClient(LlmProperties properties, ObjectMapper objectMapper,
+                              HttpClient httpClient, Sleeper sleeper, DoubleSupplier jitter) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
+        this.sleeper = sleeper;
+        this.jitter = jitter;
     }
 
     @Override
@@ -79,20 +111,79 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                 .header("Authorization", "Bearer " + properties.apiKey())
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody(title, content)))
                 .build();
-        HttpResponse<String> response;
+        int maxRetries = properties.maxRetries();
+        for (int attempt = 0; ; attempt++) {
+            HttpResponse<String> response;
+            try {
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException e) {
+                // Network errors and timeouts are transient: retry.
+                if (attempt >= maxRetries) {
+                    throw new LlmException("LLM request failed: " + e.getMessage(), e);
+                }
+                log.warn("LLM request failed ({}), retry {}/{}",
+                        e.getClass().getSimpleName(), attempt + 1, maxRetries);
+                sleepBeforeRetry(attempt, null);
+                continue;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new LlmException("LLM request interrupted", e);
+            }
+            int status = response.statusCode();
+            if (status == 200) {
+                // Parse failures are not retried: same reply, same failure.
+                return parseSummaryJson(extractMessageContent(response.body()));
+            }
+            boolean transientStatus = status == 429 || status >= 500;
+            if (!transientStatus || attempt >= maxRetries) {
+                // Status only: the body may echo request details, keep it out.
+                throw new LlmException("LLM request failed with HTTP " + status);
+            }
+            log.warn("LLM request returned HTTP {}, retry {}/{}", status, attempt + 1, maxRetries);
+            sleepBeforeRetry(attempt,
+                    response.headers().firstValue("Retry-After").orElse(null));
+        }
+    }
+
+    /**
+     * Sleeps before the next retry: a valid {@code Retry-After} (seconds
+     * form) wins, capped at {@link #MAX_RETRY_AFTER_MS}; otherwise
+     * exponential backoff {@code base * 2^attempt} plus jitter of up to
+     * one base interval.
+     */
+    private void sleepBeforeRetry(int attempt, String retryAfterHeader) {
+        long delayMs = retryAfterMs(retryAfterHeader);
+        if (delayMs < 0) {
+            long base = properties.retryBackoffMs();
+            delayMs = base * (1L << Math.min(attempt, 10))
+                    + (long) (base * jitter.getAsDouble());
+        }
+        if (delayMs <= 0) {
+            return;
+        }
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new LlmException("LLM request failed: " + e.getMessage(), e);
+            sleeper.sleep(delayMs);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new LlmException("LLM request interrupted", e);
+            throw new LlmException("LLM request interrupted during retry backoff", e);
         }
-        if (response.statusCode() != 200) {
-            // Status only: the body may echo request details, keep it out.
-            throw new LlmException("LLM request failed with HTTP " + response.statusCode());
+    }
+
+    /** Parses a seconds-form Retry-After header; -1 if absent/invalid. */
+    private static long retryAfterMs(String header) {
+        if (header == null || header.isBlank()) {
+            return -1;
         }
-        return parseSummaryJson(extractMessageContent(response.body()));
+        try {
+            long seconds = Long.parseLong(header.trim());
+            if (seconds < 0) {
+                return -1;
+            }
+            return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+        } catch (NumberFormatException e) {
+            // HTTP-date form is not honored; fall back to backoff.
+            return -1;
+        }
     }
 
     private URI chatCompletionsUri() {

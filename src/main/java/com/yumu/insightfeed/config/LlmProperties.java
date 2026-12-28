@@ -18,7 +18,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param model       model name sent in chat-completion requests
  * @param timeoutMs   HTTP timeout for one LLM call
  * @param autoEnrich  enrich newly fetched articles right after a fetch
- * @param batchLimit  max articles enriched per batch / fetch run (cost cap)
+ * @param batchLimit  max articles enriched per batch / fetch run (cost cap);
+ *                    for fetch-all this is a global budget across all
+ *                    sources in the run, not a per-source allowance
+ * @param maxRetries  retries for transient LLM failures (HTTP 429, 5xx,
+ *                    network/timeout); other 4xx and invalid JSON are
+ *                    never retried. 0 disables retrying.
+ * @param retryBackoffMs base delay for exponential backoff with jitter
+ *                    between retries (Retry-After is honored up to a cap)
  */
 @ConfigurationProperties(prefix = "insightfeed.llm")
 public record LlmProperties(
@@ -28,7 +35,9 @@ public record LlmProperties(
         String model,
         long timeoutMs,
         boolean autoEnrich,
-        int batchLimit
+        int batchLimit,
+        int maxRetries,
+        long retryBackoffMs
 ) {
     public LlmProperties {
         apiKey = apiKey == null ? "" : apiKey.trim();
@@ -37,6 +46,8 @@ public record LlmProperties(
         model = (model == null || model.isBlank()) ? "deepseek-chat" : model.trim();
         timeoutMs = timeoutMs <= 0 ? 30_000 : timeoutMs;
         batchLimit = batchLimit <= 0 ? 20 : batchLimit;
+        maxRetries = maxRetries < 0 ? 0 : Math.min(maxRetries, 5);
+        retryBackoffMs = retryBackoffMs < 0 ? 500 : Math.min(retryBackoffMs, 30_000);
     }
 
     /** True only when summarization is switched on AND a key is present. */

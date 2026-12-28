@@ -24,6 +24,7 @@ Keeping up with technical news means checking dozens of sources every day. Insig
 - [x] LLM-generated summaries and tags (DeepSeek / OpenAI-compatible API, batch-limited, optional)
 - [x] Daily digest endpoint (top articles, tag frequencies, per-source counts)
 - [x] Minimal web page for browsing articles (search, tag filter, pagination, fetch trigger)
+- [x] SSRF-hardened fetching (public-address-only hosts, per-redirect re-validation, streaming size cap)
 
 ## Architecture
 
@@ -136,7 +137,22 @@ curl -X POST http://localhost:8080/api/articles/enrich     # enrich older articl
 
 With Docker Compose, put the key in a local `.env` file instead (see `.env.example`; `.env` is gitignored).
 
-Cost controls: articles that already have a summary are never re-sent, each batch/fetch run enriches at most `LLM_BATCH_LIMIT` articles (default 20), article text sent to the model is capped, and a failed article simply stays summary-less for the next batch instead of failing the run. Without a key, enrichment endpoints report `{"disabled":true}` and everything else works unchanged.
+Cost controls: articles that already have a summary are never re-sent, each batch/fetch run enriches at most `LLM_BATCH_LIMIT` articles (default 20) — for fetch-all that is a **global budget across all sources**, not per source — article text sent to the model is capped, and a failed article simply stays summary-less for the next batch instead of failing the run. Without a key, enrichment endpoints report `{"disabled":true}` and everything else works unchanged.
+
+Transient provider failures (HTTP 429, 5xx, network/timeout) are retried up to `LLM_MAX_RETRIES` times (default 2) with exponential backoff and jitter, honoring `Retry-After` up to a 30s cap. Other 4xx responses and invalid-JSON replies are never retried.
+
+## Security & Reliability
+
+Feed URLs are user-supplied, so fetching is treated as an SSRF surface:
+
+- Only `http`/`https` URLs without embedded credentials are accepted; this is checked when a source is created/updated and again at fetch time.
+- At fetch time the hostname is resolved and **every** resolved address must be a public unicast address — loopback, private, link-local (including the cloud metadata address `169.254.169.254`), CGNAT, multicast and reserved ranges are all rejected, for IPv4 and IPv6.
+- Redirects are followed manually (max `FETCH_MAX_REDIRECTS`, default 3) and each redirect target goes through the same validation, so a public feed cannot bounce the fetcher to an internal address.
+- Feed bodies are streamed and aborted as soon as they exceed `FETCH_MAX_FEED_BYTES` (default 5 MB); an oversized body is never fully buffered first.
+- `FETCH_ALLOW_PRIVATE_ADDRESSES=true` disables the address checks for local development against a local feed. **Never enable it on a public deployment.**
+- Known limitation: validation resolves DNS, then the HTTP client resolves again when connecting, so a hostile DNS server could theoretically rebind between check and connect (TOCTOU). Pinning the validated address while preserving Host/SNI is not exposed by Java's `HttpClient` and is out of scope for now.
+
+Reliability: one failing source never blocks the others, LLM enrichment never fails a fetch, the fetch-all LLM budget is global per run, transient LLM failures retry with backoff (see above), and paged endpoints cap `size` at 100.
 
 ## Configuration
 
@@ -150,11 +166,16 @@ Cost controls: articles that already have a summary are never re-sent, each batc
 | `LLM_MODEL` | `deepseek-chat` | LLM model name |
 | `LLM_ENABLED` | `true` | Master switch for summarization |
 | `LLM_AUTO_ENRICH` | `true` | Enrich new articles right after each fetch |
-| `LLM_BATCH_LIMIT` | `20` | Max articles sent to the LLM per batch / fetch run |
+| `LLM_BATCH_LIMIT` | `20` | Max articles sent to the LLM per batch / fetch run (global across sources for fetch-all) |
 | `LLM_TIMEOUT_MS` | `30000` | Timeout for one LLM call |
+| `LLM_MAX_RETRIES` | `2` | Retries for transient LLM failures (429 / 5xx / network); other 4xx never retried |
+| `LLM_RETRY_BACKOFF_MS` | `500` | Base delay for exponential backoff with jitter between LLM retries |
 | `FETCH_SCHEDULING_ENABLED` | `true` | Enable/disable hourly background fetching |
 | `FETCH_CRON` | `0 0 * * * *` | Fetch schedule (Spring cron, default: hourly) |
 | `FETCH_CONNECT_TIMEOUT_MS` / `FETCH_READ_TIMEOUT_MS` | `5000` / `10000` | Feed download timeouts |
+| `FETCH_ALLOW_PRIVATE_ADDRESSES` | `false` | Allow loopback/private feed hosts (local dev only; unsafe in production) |
+| `FETCH_MAX_REDIRECTS` | `3` | Max redirects followed per feed download, each re-validated |
+| `FETCH_MAX_FEED_BYTES` | `5242880` | Feed body size cap; download aborts past this many bytes |
 | `DIGEST_TIMEZONE` | `Asia/Shanghai` | Timezone defining digest day boundaries and "today" |
 
 ## API Overview
@@ -207,6 +228,7 @@ src/main/java/com/yumu/insightfeed
 - [x] LLM summary + tag generation (structured JSON parsing, batch limit, failure isolation; failed articles retry on the next batch)
 - [x] Daily digest endpoint (timezone-aware day boundaries, summary-first ranking)
 - [x] Minimal article browsing page
+- [x] Security & reliability round: SSRF guard with per-redirect re-validation, streaming feed size cap, global fetch-all LLM budget, transient-failure LLM retries with backoff
 - [ ] Redis cache for hot articles (optional)
 
 ## License
