@@ -1,5 +1,12 @@
 services:
   mysql:
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+      - /var/run/mysqld:rw,noexec,nosuid,nodev,uid=999,gid=999,mode=0750
+    networks: [data]
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -23,6 +30,11 @@ services:
       retries: 10
 
   app:
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    networks: [edge, data]
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -70,6 +82,11 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+
+networks:
+  edge: {}
+  data:
+    internal: true
 
 volumes:
   mysql-data:

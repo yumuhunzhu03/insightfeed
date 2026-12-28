@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/yumuhunzhu03/insightfeed/actions/workflows/ci.yml/badge.svg)](https://github.com/yumuhunzhu03/insightfeed/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3-brightgreen)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
@@ -54,7 +54,7 @@ flowchart LR
 
 ## Tech Stack
 
-- **Java 21** + **Spring Boot 3.3** (Web, Data JPA, Validation, Actuator)
+- **Java 21** + **Spring Boot 4.1.4** (Web, Data JPA, Validation, Actuator)
 - **MySQL 8** in production, **H2** for dev profile and tests; schema managed by **Flyway** migrations
 - **ROME** for RSS parsing
 - **springdoc-openapi** for API documentation
@@ -70,7 +70,7 @@ python3 scripts/init-env.py
 docker compose up --build
 ```
 
-Then open http://localhost:8080/ for public reading. Administrative APIs require the random token from your local .env (Authorization: Bearer, never a URL parameter). The frontend asks for the token when you click Fetch latest; it is not persisted. Swagger and source administration are protected. MySQL is not published to the host; the web port is loopback-only.
+Then open http://localhost:8080/ for public reading. Administrative APIs require the random token from your local .env (Authorization: Bearer, never a URL parameter). The frontend asks for the token when you click Fetch latest; it is not persisted. Swagger and source administration are protected. MySQL is not published to the host; the web port is loopback-only. The database network is internal and both runtime containers drop capabilities and prevent privilege escalation.
 
 ### Option 2: Local dev (H2, no MySQL needed)
 
@@ -228,6 +228,8 @@ JRE runtime image ships no curl/wget.
 | `DIGEST_TIMEZONE` | `Asia/Shanghai` | Timezone defining digest day boundaries and "today" |
 
 ## Admin and deployment gate
+
+See [hardening verification](docs/HARDENING-VERIFICATION.md) for tested results, remaining host/image gates and rollback considerations.
 
 Public GET routes are limited to articles, daily digest, static reading page, and health. All other routes require a single-operator bearer token (at least 32 bytes); a missing token disables management. Never put that token or a provider key in source, logs, URLs, or browser storage. Use HTTPS on a real host, keep application/database ports private, restrict SSH/egress, and do not enable development private-address fetching. No public deployment is claimed by this repository.
 

@@ -1,0 +1,13 @@
+# Example for an explicitly selected public host; do not deploy automatically.
+# Configure a real DNS name, host firewall, certificate and egress restrictions first.
+{$INSIGHTFEED_DOMAIN} {
+    encode zstd gzip
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+    }
+    reverse_proxy 127.0.0.1:8080
+}
