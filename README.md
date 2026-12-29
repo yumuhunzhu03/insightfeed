@@ -63,6 +63,8 @@ flowchart LR
 
 ## Quick Start
 
+For a version-pinned Chinese deployment, acceptance, backup, restore and rollback guide, see [可复现部署与验收手册](docs/DEPLOYMENT-ZH.md).
+
 ### Option 1: Docker Compose (app + MySQL)
 
 ```bash
@@ -296,7 +298,7 @@ src/main/java/com/yumu/insightfeed
 - [x] Engineering round: UTC instant timestamps, Flyway migrations + Hibernate validate, article indexes, Actuator health/info with Compose healthcheck
 - [x] Tag table refactor (exact tag filtering) and LLM enrichment observability (status/attempts/token usage + stats endpoint)
 - [ ] Redis cache for hot articles (optional)
-- [ ] Testcontainers MySQL integration tests (MySQL migrations are reviewed but not yet executed against a live MySQL)
+- [ ] Testcontainers MySQL integration tests (separate live MySQL 8.4 QA already verified fresh and upgraded schemas; see [hardening verification](docs/HARDENING-VERIFICATION.md))
 
 ## License
 
