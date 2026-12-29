@@ -68,7 +68,7 @@ insightfeed:
     enabled: ${LLM_ENABLED:false}
     base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     api-key: ${LLM_API_KEY:}
-    model: ${LLM_MODEL:deepseek-chat}
+    model: ${LLM_MODEL:deepseek-flash}
     timeout-ms: ${LLM_TIMEOUT_MS:30000}
     # Enrich newly fetched articles right after each fetch run.
     auto-enrich: ${LLM_AUTO_ENRICH:false}

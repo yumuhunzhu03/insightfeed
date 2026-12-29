@@ -223,8 +223,21 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     private String requestBody(String title, String content) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", properties.model());
-        root.put("temperature", 0.3);
         root.put("max_tokens", budget == null ? 256 : budget.maxOutputTokens());
+        // Current DeepSeek Flash/Pro defaults to thinking. A short summary
+        // needs the bounded output budget for JSON, not hidden reasoning.
+        URI endpoint = chatCompletionsUri();
+        boolean officialDeepSeek = "https".equalsIgnoreCase(endpoint.getScheme())
+                && "api.deepseek.com".equalsIgnoreCase(endpoint.getHost())
+                && ("deepseek-flash".equals(properties.model())
+                    || "deepseek-v4-pro".equals(properties.model()));
+        if (officialDeepSeek) {
+            root.putObject("thinking").put("type", "disabled");
+            root.putObject("response_format").put("type", "json_object");
+        } else {
+            // Keep compatibility with other OpenAI-compatible providers.
+            root.put("temperature", 0.3);
+        }
         ArrayNode messages = root.putArray("messages");
         messages.addObject().put("role", "system").put("content", SYSTEM_PROMPT);
         messages.addObject().put("role", "user").put("content", userPrompt(title, content));

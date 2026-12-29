@@ -53,7 +53,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_AUTO_ENRICH: ${LLM_AUTO_ENRICH:-false}
       LLM_DAILY_MAX_REQUESTS: ${LLM_DAILY_MAX_REQUESTS:-20}

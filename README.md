@@ -212,7 +212,7 @@ JRE runtime image ships no curl/wget.
 | `DB_USERNAME` / `DB_PASSWORD` | `insightfeed` / `insightfeed` | Database credentials |
 | `LLM_API_KEY` | _(empty)_ | LLM API key; empty disables summarization |
 | `LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible API base URL |
-| `LLM_MODEL` | `deepseek-chat` | LLM model name |
+| `LLM_MODEL` | `deepseek-flash` | LLM model name |
 | `LLM_ENABLED` | `false` | Master switch for summarization |
 | `LLM_AUTO_ENRICH` | `false` | Enrich new articles right after each fetch |
 | `LLM_BATCH_LIMIT` | `20` | Max articles sent to the LLM per batch / fetch run (global across sources for fetch-all) |
@@ -226,6 +226,9 @@ JRE runtime image ships no curl/wget.
 | `FETCH_MAX_REDIRECTS` | `3` | Max redirects followed per feed download, each re-validated |
 | `FETCH_MAX_FEED_BYTES` | `5242880` | Feed body size cap; download aborts past this many bytes |
 | `DIGEST_TIMEZONE` | `Asia/Shanghai` | Timezone defining digest day boundaries and "today" |
+
+
+For the official DeepSeek API, use the supported `deepseek-flash` model (or `deepseek-v4-pro`). InsightFeed requests non-thinking JSON output within its configured output cap. If an old local environment explicitly sets a retired model name, update it before enabling summarization. Other OpenAI-compatible endpoints keep the generic request format. See [DeepSeek models](https://api-docs.deepseek.com/quick_start/pricing/) and [thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/).
 
 ## Admin and deployment gate
 

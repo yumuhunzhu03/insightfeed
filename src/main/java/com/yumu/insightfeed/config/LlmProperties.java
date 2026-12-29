@@ -43,7 +43,7 @@ public record LlmProperties(
         apiKey = apiKey == null ? "" : apiKey.trim();
         baseUrl = (baseUrl == null || baseUrl.isBlank())
                 ? "https://api.deepseek.com" : baseUrl.trim();
-        model = (model == null || model.isBlank()) ? "deepseek-chat" : model.trim();
+        model = (model == null || model.isBlank()) ? "deepseek-flash" : model.trim();
         timeoutMs = timeoutMs <= 0 ? 30_000 : Math.min(timeoutMs, 60_000);
         batchLimit = batchLimit <= 0 ? 20 : Math.min(batchLimit, 100);
         maxRetries = maxRetries < 0 ? 0 : Math.min(maxRetries, 5);
