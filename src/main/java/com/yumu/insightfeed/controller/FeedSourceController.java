@@ -74,7 +74,7 @@ public class FeedSourceController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Delete a feed source")
+    @Operation(summary = "Remove unused source, or archive source with existing articles")
     public void delete(@PathVariable Long id) {
         service.delete(id);
     }

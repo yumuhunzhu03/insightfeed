@@ -186,7 +186,7 @@ class RssFetchServiceTest {
 
         FetchResultResponse result = service.fetchSource(source);
 
-        assertThat(result.error()).contains("Connection timed out");
+        assertThat(result.error()).contains("feed unavailable");
         assertThat(articleRepository.count()).isZero();
     }
 

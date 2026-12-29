@@ -17,5 +17,7 @@ jobs:
           java-version: "21"
           distribution: temurin
           cache: maven
-      - name: Run tests
-        run: mvn -B test
+      - name: Run tests and verify package
+        run: mvn -B verify
+      - name: Verify frontend search cancellation
+        run: node scripts/test-frontend.cjs

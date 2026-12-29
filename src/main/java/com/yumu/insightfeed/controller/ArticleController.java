@@ -25,10 +25,12 @@ public class ArticleController {
 
     private final ArticleService service;
     private final SummaryService summaryService;
+    private final com.yumu.insightfeed.service.LlmRequestBudget budget;
 
-    public ArticleController(ArticleService service, SummaryService summaryService) {
+    public ArticleController(ArticleService service, SummaryService summaryService, com.yumu.insightfeed.service.LlmRequestBudget budget) {
         this.service = service;
         this.summaryService = summaryService;
+        this.budget = budget;
     }
 
     @GetMapping
@@ -47,6 +49,9 @@ public class ArticleController {
     public EnrichmentStatsResponse enrichmentStats() {
         return summaryService.enrichmentStats();
     }
+
+    @GetMapping("/request-usage")
+    public java.util.Map<String,Object> requestUsage() { return budget.today(); }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get an article by id")

@@ -44,10 +44,7 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
 
     @Autowired
     public HttpFeedContentFetcher(FetchProperties properties, FeedUrlValidator urlValidator) {
-        this(properties, urlValidator, HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(properties.connectTimeoutMs()))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build());
+        this(properties, urlValidator, null);
     }
 
     /** Package-private so tests can inject a stubbed HttpClient. */
@@ -60,17 +57,19 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
 
     @Override
     public InputStream fetch(String url) throws IOException {
-        URI current = urlValidator.validateForFetch(url);
+        long deadline = System.nanoTime() + Duration.ofMillis(properties.readTimeoutMs()).toNanos();
+        URI current = httpClient == null ? urlValidator.validateForStorage(url) : urlValidator.validateForFetch(url);
         Set<String> visited = new HashSet<>();
         int redirects = 0;
         while (true) {
+            if (System.nanoTime() >= deadline) throw new IOException("Feed download deadline exceeded");
             if (!visited.add(current.toString())) {
                 throw new IOException("Feed redirect loop detected at " + describe(current));
             }
-            HttpResponse<InputStream> response = send(current);
-            int status = response.statusCode();
+            PinnedFeedTransport.Response response = send(current, deadline);
+            int status = response.status();
             if (isRedirect(status)) {
-                String location = response.headers().firstValue("Location").orElse(null);
+                String location = response.location();
                 closeQuietly(response.body());
                 if (location == null || location.isBlank()) {
                     throw new IOException("Feed redirect without a Location header from "
@@ -83,7 +82,9 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
                 redirects++;
                 // Resolve relative redirects, then re-validate the target
                 // from scratch: a public feed must not bounce us inside.
-                current = urlValidator.validateForFetch(current.resolve(location.trim()));
+                URI next = current.resolve(location.trim());
+                current = httpClient == null ? urlValidator.validateForStorage(next.toString())
+                        : urlValidator.validateForFetch(next);
                 continue;
             }
             if (status != 200) {
@@ -95,7 +96,14 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
         }
     }
 
-    private HttpResponse<InputStream> send(URI uri) throws IOException {
+    private PinnedFeedTransport.Response send(URI uri, long deadline) throws IOException {
+        if (httpClient == null) {
+            var validated = urlValidator.resolveTarget(uri);
+            long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remaining <= 0) throw new IOException("Feed download deadline exceeded");
+            return PinnedFeedTransport.get(validated, properties, remaining);
+        }
+        // Existing unit test seam; real traffic always uses the pinned transport.
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMillis(properties.readTimeoutMs()))
                 .header("User-Agent", properties.userAgent())
@@ -103,7 +111,9 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
                 .GET()
                 .build();
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            return new PinnedFeedTransport.Response(response.statusCode(),
+                    response.headers().firstValue("Location").orElse(null), response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted while fetching feed from " + describe(uri), e);

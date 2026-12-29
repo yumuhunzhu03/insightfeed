@@ -49,6 +49,16 @@ public class Article {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @jakarta.persistence.Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
+
+    @Column(name = "summary_claim_until")
+    private Instant summaryClaimUntil;
+
+    @Column(name = "summary_next_retry_at")
+    private Instant summaryNextRetryAt;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "source_id", nullable = false)
     private FeedSource source;
@@ -56,7 +66,8 @@ public class Article {
     @Column(nullable = false, length = 512)
     private String title;
 
-    @Column(nullable = false, unique = true, length = 1024)
+    // MySQL V7 enforces URL uniqueness with generated SHA-256; H2 V1 uses a full unique index.
+    @Column(nullable = false, length = 1024)
     private String url;
 
     @Column(columnDefinition = "TEXT")
@@ -127,6 +138,11 @@ public class Article {
             this.fetchedAt = Instant.now();
         }
     }
+
+    public Instant getSummaryClaimUntil() { return summaryClaimUntil; }
+    public void setSummaryClaimUntil(Instant value) { summaryClaimUntil = value; }
+    public Instant getSummaryNextRetryAt() { return summaryNextRetryAt; }
+    public void setSummaryNextRetryAt(Instant value) { summaryNextRetryAt = value; }
 
     public Long getId() {
         return id;

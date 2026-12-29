@@ -8,9 +8,9 @@ import com.yumu.insightfeed.service.LlmClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
@@ -42,7 +42,7 @@ class ArticleEnrichControllerTest {
     @Autowired
     private ArticleRepository articleRepository;
 
-    @MockBean
+    @MockitoBean
     private LlmClient llmClient;
 
     private Article article;
@@ -66,7 +66,7 @@ class ArticleEnrichControllerTest {
 
     @Test
     void enrichBatchReturnsCounts() throws Exception {
-        mockMvc.perform(post("/api/articles/enrich"))
+        mockMvc.perform(post("/api/articles/enrich").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.attempted").value(1))
                 .andExpect(jsonPath("$.succeeded").value(1))
@@ -76,7 +76,7 @@ class ArticleEnrichControllerTest {
 
     @Test
     void enrichSingleReturnsArticleWithSummaryAndTags() throws Exception {
-        mockMvc.perform(post("/api/articles/{id}/enrich", article.getId()))
+        mockMvc.perform(post("/api/articles/{id}/enrich", article.getId()).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.aiSummary").value("Agents browse more reliably now."))
                 // Tags are a stored set, exposed sorted.
@@ -88,10 +88,10 @@ class ArticleEnrichControllerTest {
 
     @Test
     void enrichmentStatsAggregatesWithoutErrorDetails() throws Exception {
-        mockMvc.perform(post("/api/articles/enrich"))
+        mockMvc.perform(post("/api/articles/enrich").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get("/api/articles/enrichment-stats"))
+        mockMvc.perform(get("/api/articles/enrichment-stats").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pending").value(0))
                 .andExpect(jsonPath("$.succeeded").value(1))
@@ -105,7 +105,7 @@ class ArticleEnrichControllerTest {
 
     @Test
     void enrichMissingArticleReturns404() throws Exception {
-        mockMvc.perform(post("/api/articles/{id}/enrich", 999999))
+        mockMvc.perform(post("/api/articles/{id}/enrich", 999999).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 }

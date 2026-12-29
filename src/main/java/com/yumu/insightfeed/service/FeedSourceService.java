@@ -18,10 +18,12 @@ public class FeedSourceService {
 
     private final FeedSourceRepository repository;
     private final FeedUrlValidator urlValidator;
+    private final com.yumu.insightfeed.repository.ArticleRepository articles;
 
-    public FeedSourceService(FeedSourceRepository repository, FeedUrlValidator urlValidator) {
+    public FeedSourceService(FeedSourceRepository repository, FeedUrlValidator urlValidator, com.yumu.insightfeed.repository.ArticleRepository articles) {
         this.repository = repository;
         this.urlValidator = urlValidator;
+        this.articles = articles;
     }
 
     @Transactional(readOnly = true)
@@ -62,7 +64,14 @@ public class FeedSourceService {
     }
 
     public void delete(Long id) {
-        repository.delete(findOrThrow(id));
+        FeedSource source = findOrThrow(id);
+        if (articles.existsBySourceId(id)) {
+            // Preserve already collected articles; disabling removes it from future runs.
+            source.setEnabled(false);
+            repository.save(source);
+        } else {
+            repository.delete(source);
+        }
     }
 
     /**

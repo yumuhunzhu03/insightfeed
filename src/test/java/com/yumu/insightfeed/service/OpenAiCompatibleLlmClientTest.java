@@ -114,6 +114,48 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void currentDeepSeekDefaultRequestsBoundedNonThinkingJson() throws Exception {
+        LlmProperties defaults = new LlmProperties(true, FAKE_KEY, null,
+                null, 30_000, true, 20, 0, 500);
+        assertThat(defaults.model()).isEqualTo("deepseek-flash");
+        HttpClient httpClient = mock(HttpClient.class);
+        HttpResponse<String> reply = response(200, chatResponse(
+                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), null);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(reply);
+        new OpenAiCompatibleLlmClient(defaults, objectMapper, httpClient).summarize("Title", "content");
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(captor.capture(), any());
+        var sent = objectMapper.readTree(requestBody(captor.getValue()));
+        assertThat(sent.path("model").asText()).isEqualTo("deepseek-flash");
+        assertThat(sent.path("thinking").path("type").asText()).isEqualTo("disabled");
+        assertThat(sent.path("response_format").path("type").asText()).isEqualTo("json_object");
+        assertThat(sent.path("max_tokens").asInt()).isEqualTo(256);
+        assertThat(sent.has("temperature")).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void otherCompatibleProvidersDoNotReceiveDeepSeekSpecificFields() throws Exception {
+        LlmProperties custom = new LlmProperties(true, FAKE_KEY, "https://example.test/v1",
+                "custom-model", 30_000, true, 20, 0, 500);
+        HttpClient httpClient = mock(HttpClient.class);
+        HttpResponse<String> reply = response(200, chatResponse(
+                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), null);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(reply);
+        new OpenAiCompatibleLlmClient(custom, objectMapper, httpClient).summarize("Title", "content");
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(captor.capture(), any());
+        var sent = objectMapper.readTree(requestBody(captor.getValue()));
+        assertThat(sent.path("model").asText()).isEqualTo("custom-model");
+        assertThat(sent.has("thinking")).isFalse();
+        assertThat(sent.has("response_format")).isFalse();
+        assertThat(sent.path("max_tokens").asInt()).isEqualTo(256);
+    }
+
+    @Test
     void summarizeCapturesUsageModelAndPromptVersion() throws Exception {
         String body = objectMapper.writeValueAsString(java.util.Map.of(
                 "model", "deepseek-chat",

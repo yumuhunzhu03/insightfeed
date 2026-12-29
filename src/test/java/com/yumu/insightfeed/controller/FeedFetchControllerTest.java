@@ -7,9 +7,9 @@ import com.yumu.insightfeed.service.FeedContentFetcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -37,7 +37,7 @@ class FeedFetchControllerTest {
     @Autowired
     private ArticleRepository articleRepository;
 
-    @MockBean
+    @MockitoBean
     private FeedContentFetcher contentFetcher;
 
     private FeedSource source;
@@ -54,7 +54,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchSingleSourceReturnsSummary() throws Exception {
-        mockMvc.perform(post("/api/sources/{id}/fetch", source.getId()))
+        mockMvc.perform(post("/api/sources/{id}/fetch", source.getId()).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sourceId").value(source.getId()))
                 .andExpect(jsonPath("$.fetchedCount").value(4))
@@ -65,7 +65,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchAllReturnsSummaryPerEnabledSource() throws Exception {
-        mockMvc.perform(post("/api/sources/fetch-all"))
+        mockMvc.perform(post("/api/sources/fetch-all").header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].newCount").value(3));
@@ -73,7 +73,7 @@ class FeedFetchControllerTest {
 
     @Test
     void fetchMissingSourceReturns404() throws Exception {
-        mockMvc.perform(post("/api/sources/{id}/fetch", 999999))
+        mockMvc.perform(post("/api/sources/{id}/fetch", 999999).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
     }
 }

@@ -30,9 +30,9 @@ class FlywayMigrationTest {
         List<String> versions = java.util.Arrays.stream(flyway.info().applied())
                 .map(info -> info.getVersion().getVersion())
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3", "4");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(flyway.info().current().getVersion().getVersion())
-                .isEqualTo("4");
+                .isEqualTo("7");
     }
 
     @Test

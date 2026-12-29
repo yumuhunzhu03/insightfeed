@@ -58,6 +58,7 @@ public class SummaryService {
 
     /** Cap for the stored last-error message. */
     static final int MAX_LAST_ERROR_LENGTH = 512;
+    static final int MAX_ARTICLE_ATTEMPTS = 3;
 
     private final ArticleRepository articleRepository;
     private final LlmClient llmClient;
@@ -88,7 +89,7 @@ public class SummaryService {
             logDisabledOnce();
             return EnrichResultResponse.disabledResult();
         }
-        List<Article> missing = articleRepository.findMissingSummaries(
+        List<Article> missing = articleRepository.findEligibleSummaries(clock.instant(), MAX_ARTICLE_ATTEMPTS,
                 PageRequest.of(0, properties.batchLimit()));
         return enrichBatch(missing);
     }
@@ -132,7 +133,7 @@ public class SummaryService {
             return article;
         }
         enrichOne(article);
-        return article;
+        return articleRepository.findWithSourceById(articleId).orElseThrow();
     }
 
     private EnrichResultResponse enrichBatch(List<Article> articles) {
@@ -145,11 +146,11 @@ public class SummaryService {
                 skipped++;
                 continue;
             }
-            attempted++;
-            if (enrichOne(article)) {
-                succeeded++;
-            } else {
-                failed++;
+            Outcome outcome = enrichOne(article);
+            if (outcome == Outcome.SKIPPED) skipped++;
+            else {
+                attempted++;
+                if (outcome == Outcome.SUCCESS) succeeded++; else failed++;
             }
         }
         return new EnrichResultResponse(attempted, succeeded, failed, skipped, false);
@@ -182,42 +183,60 @@ public class SummaryService {
      * status FAILED) so a later batch retries it. Each call counts as
      * exactly one attempt, however many HTTP retries happened inside.
      */
-    private boolean enrichOne(Article article) {
-        if (hasSummary(article)) {
-            return true;
-        }
-        article.setSummaryAttempts(article.getSummaryAttempts() + 1);
+    private enum Outcome { SUCCESS, FAILED, SKIPPED }
+
+    private Outcome enrichOne(Article candidate) {
+        if (hasSummary(candidate)) return Outcome.SKIPPED;
+        java.time.Instant now = clock.instant();
+        // Atomic conditional claim across callers and replicas, no DB transaction during HTTP.
+        if (articleRepository.claimSummary(candidate.getId(), now,
+                now.plusSeconds(1800), MAX_ARTICLE_ATTEMPTS) != 1) return Outcome.SKIPPED;
+        Article article = articleRepository.findWithSourceById(candidate.getId()).orElseThrow();
         try {
-            LlmClient.LlmSummary result =
-                    llmClient.summarize(article.getTitle(), article.getContent());
+            LlmClient.LlmSummary result = llmClient.summarize(article.getTitle(), article.getContent());
             article.setAiSummary(result.summary());
             article.setTags(normalizeTags(result.tags()));
             article.setSummaryStatus(SummaryStatus.SUCCEEDED);
             article.setSummaryLastError(null);
-            article.setSummaryModel(result.model() != null
-                    ? result.model() : properties.model());
+            String model = result.model() != null ? result.model() : properties.model();
+            article.setSummaryModel(model.substring(0, Math.min(model.length(), 128)));
             article.setSummaryPromptVersion(result.promptVersion() != null
                     ? result.promptVersion() : LlmClient.PROMPT_VERSION);
             article.setPromptTokens(result.promptTokens());
             article.setCompletionTokens(result.completionTokens());
             article.setSummarizedAt(clock.instant());
-            articleRepository.save(article);
-            return true;
+            article.setSummaryClaimUntil(null);
+            article.setSummaryNextRetryAt(null);
+        } catch (LlmBudgetUnavailableException limit) {
+            // Local budget/concurrency refusal is not a provider attempt. Prevent queue starvation.
+            article.setSummaryAttempts(Math.max(0, article.getSummaryAttempts() - 1));
+            article.setSummaryClaimUntil(null);
+            article.setSummaryNextRetryAt(clock.instant().plusSeconds(300));
+            try { articleRepository.save(article); }
+            catch (RuntimeException stale) { log.warn("Failed to release summary claim for {}", article.getId()); }
+            return Outcome.SKIPPED;
         } catch (RuntimeException e) {
+            article.setAiSummary(null);
+            article.setTags(Set.of());
             article.setSummaryStatus(SummaryStatus.FAILED);
             article.setSummaryLastError(sanitizeError(e));
-            article.setSummaryModel(properties.model());
+            article.setSummaryModel(properties.model().substring(0, Math.min(properties.model().length(), 128)));
             article.setSummaryPromptVersion(LlmClient.PROMPT_VERSION);
-            try {
-                articleRepository.save(article);
-            } catch (RuntimeException saveFailure) {
-                // Metadata persistence must not abort the batch either.
-                log.warn("Failed to record summary failure for article {}: {}",
-                        article.getId(), saveFailure.getMessage());
-            }
-            log.warn("Failed to summarize article {}: {}",
-                    article.getId(), article.getSummaryLastError());
-            return false;
+            article.setSummaryClaimUntil(null);
+            article.setSummaryNextRetryAt(clock.instant().plusSeconds(300L << Math.min(6, article.getSummaryAttempts()-1)));
+            try { articleRepository.save(article); }
+            catch (RuntimeException stale) { log.warn("Failed to record summary failure for {}", article.getId()); }
+            log.warn("Failed to summarize article {}: {}", article.getId(), article.getSummaryLastError());
+            return Outcome.FAILED;
+        }
+        try {
+            articleRepository.save(article);
+            return Outcome.SUCCESS;
+        } catch (RuntimeException staleOrDatabaseFailure) {
+            // Optimistic version prevents an expired claim from overwriting another result.
+            // If storage fails, the lease expires; never mark a successful summary FAILED on the same entity.
+            log.warn("Failed to store LLM outcome for article {}", article.getId());
+            return Outcome.FAILED;
         }
     }
 
