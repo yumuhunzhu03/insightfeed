@@ -9,6 +9,16 @@
 - 历史隔离测试结果和边界见 [HARDENING-VERIFICATION.md](HARDENING-VERIFICATION.md)（此文件是整改时的历史记录，“未推送”是当时状态）。该记录包含真实 MySQL 8.4 新建与旧库升级、合成数据保留、重复 URL 拦截、备份恢复、权限、Docker health 和 Maven/前端测试。
 - 本手册不依赖原来的 InsightFeed 容器、卷、端口、文章数据或密钥。以下带启动、联网或写入动作的命令为将来明确选择独立环境后执行的操作步骤；本次补文档不会启动 Docker，不会调用模型，不会开放公网。
 
+### 先看效果：不启动后台、不用密钥
+
+| 用户操作 | 演示里能看到什么 |
+| --- | --- |
+| [打开新闻首页](assets/news-home.png) | 三张新闻卡片。两张展示来源摘录；有示例摘要的卡片展示摘要和标签。 |
+| [点击 Fetch latest](assets/rss-fetch.png) | 前端接收模拟采集结果：首次新增 1 条、跳过 2 条，列表由 3 条变 4 条；相同输入第二次新增 0 条。 |
+| [点击 curation 标签](assets/summary-card.png) | 只剩一条匹配；近景展示该卡片的摘要、来源日期和三个可点的标签。 |
+
+三张 PNG 均由浏览器运行仓库原始页面、点击真实控件后截取；来源名标明 fixture，摘要为手写示例。模拟数据不代表真实新闻、模型输出、费用或后台运行结果。页面页脚描述的是可选的定时采集能力，默认关闭。若要在隔离环境重新生成截图并验证交互，见 [截图复现说明](demo/README.md)；若要部署 Java/MySQL 再看下文。
+
 ## 1. 先决条件
 
 - 已获私有 GitHub 仓库读取权限的 Git；不要在 URL 里放令牌。
@@ -119,9 +129,9 @@ admin_curl() {
 admin_curl -o /dev/null -w '%{http_code}\n' "$INSIGHTFEED_BASE_URL/api/sources"
 admin_curl "$INSIGHTFEED_BASE_URL/api/articles/request-usage"
 admin_curl "$INSIGHTFEED_BASE_URL/api/articles/enrichment-stats"
-# 有效 token 但请求访问私有地址：应返回 HTTP 400，不入库，不访问该地址。
+# 不支持的协议应返回 HTTP 400；示例不是可访问的 RSS 地址。
 admin_curl -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
-  -d '{"name":"SSRF QA","url":"http://127.0.0.1/test.xml","category":"qa","enabled":true}' \
+  -d '{"name":"URL validation fixture","url":"mailto:fixture@example.invalid","category":"qa","enabled":true}' \
   "$INSIGHTFEED_BASE_URL/api/sources"
 # 零费用配置下才验收：disabled=true，attempted=0。
 admin_curl -X POST "$INSIGHTFEED_BASE_URL/api/articles/enrich"
@@ -303,3 +313,7 @@ docker compose down
 - 解析后的 Compose JSON 断言通过：应用 loopback 18180、数据库无端口映射且 data internal、非 root、两个容器均只读/移除所有 capabilities/禁止提权、依赖数据库 healthy 才启动、命名持久化卷、默认 DeepSeek Flash、无 LLM key、全部 LLM 与自动抓取开关关闭。临时检验凭证已删除，没有生成项目 .env。
 - Node v16.20.2 前端查找请求取消与旧结果防覆盖回归通过；备份/health/MySQL QA shell 脚本、Python 脚本语法检查通过；手册中的 bash 代码块只做语法检查，不运行写入或联网操作。
 - 本次仅更新文档和 README，无 Java/前端/数据库配置变更。当前本机 Maven 缓存缺 Spring Boot 4.1.4 父 POM，未重复运行 Maven 或真实 MySQL/Docker 恢复；参考上述 CI 与历史 QA 记录，不将静态验证写成真实现场复验。
+
+### 浏览器补验：截图版
+
+独立主机回环地址 + 未改动的产品前端 + 浏览器内固定的模拟 API。实际点击首页、刷新、再次刷新、筛选、清除、搜索与日报标签页：首次 3→4 条、第二次仍 4 条；筛选后 1 张卡片/3 个标签、日报显示 4 条。演示页没有向外部站点请求；此次没有启动 Docker、连接数据库、抓取真实 RSS 或调用 DeepSeek。检查方法、三张原始 PNG 和可重跑脚本均在 [docs/demo](demo/README.md)。上线仍需完成第 9 节，特别是 MySQL/JRE 镜像在目标架构的补丁复核与复扫。

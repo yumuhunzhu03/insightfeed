@@ -7,7 +7,19 @@
 
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
 
-> **Status:** RSS fetching, LLM summarization and the daily digest are live — sources can be polled hourly (opt-in) or on demand, entries are parsed with ROME and deduplicated by URL + content hash, and new articles can be enriched with an English LLM summary + 3 tags after explicitly enabling LLM calls (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
+> **Status:** RSS fetching, LLM summarization and the daily digest are implemented; this is not a publicly hosted service. Sources can be polled hourly (opt-in) or on demand, entries are parsed with ROME and deduplicated by URL + content hash, and new articles can be enriched with an English LLM summary + 3 tags after explicitly enabling LLM calls (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
+
+## A one-minute tour
+
+Open the [news homepage screenshot](docs/assets/news-home.png) for a quick look. The three stages below are real browser captures of the shipped HTML, CSS and JavaScript. Only the API responses are fixtures: no real articles, credentials, external feeds or model calls are used.
+
+[![News homepage with three fixture articles, an illustrative summary and two plain excerpts](docs/assets/news-home.png)](docs/assets/news-home.png)
+
+1. **Browse:** search the article list or click a topic tag.
+2. **Refresh RSS:** [see the results of “Fetch latest”](docs/assets/rss-fetch.png). The fixture adds one article and skips two duplicates across two sources. A second refresh in the demo adds none.
+3. **Read a summary:** [see the summary card and three topic tags](docs/assets/summary-card.png). The sample is hand-written; if an article has no summary, its card shows the source excerpt instead.
+
+[中文部署与验收手册](docs/DEPLOYMENT-ZH.md) · [Reproduce the screenshots without Docker or a model key](docs/demo/README.md)
 
 ## Motivation
 
@@ -100,7 +112,7 @@ A minimal article browsing page is served at http://localhost:8080/ — plain HT
 - **Fetch latest** button that triggers `POST /api/sources/fetch-all` and reports new/skipped counts
 - Feed content is treated as untrusted: rendered via `textContent` only, and links are restricted to http/https
 
-<!-- Screenshot placeholder: add docs/screenshot.png of the article page here. -->
+See the [one-minute tour](#a-one-minute-tour) for annotated examples. For a real installation, use the [deployment guide](docs/DEPLOYMENT-ZH.md); a successful UI fixture does not verify a live feed, model, database or the production host.
 
 ## Daily Digest
 
