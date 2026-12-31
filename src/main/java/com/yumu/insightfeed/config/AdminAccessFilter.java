@@ -21,7 +21,8 @@ import java.util.Set;
 public class AdminAccessFilter extends OncePerRequestFilter {
     private static final Set<String> PUBLIC_STATIC = Set.of(
             "/", "/index.html", "/app.js", "/styles.css", "/favicon.ico",
-            "/actuator/health");
+            "/actuator/health", "/api-docs.html", "/api-docs.js",
+            "/swagger-ui/swagger-ui.css", "/swagger-ui/swagger-ui-bundle.js");
     private final byte[] token;
 
     public AdminAccessFilter(@Value("${insightfeed.admin.token:}") String token) {

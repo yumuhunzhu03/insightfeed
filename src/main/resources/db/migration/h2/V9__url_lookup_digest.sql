@@ -1,0 +1,4 @@
+
+ALTER TABLE article ADD COLUMN url_sha256 BINARY(32)
+ GENERATED ALWAYS AS (HASH('SHA-256', STRINGTOUTF8(url)));
+CREATE INDEX idx_article_url_sha256 ON article(url_sha256);

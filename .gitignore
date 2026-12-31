@@ -31,3 +31,6 @@ Thumbs.db
 backups/
 *.sql.gz
 .env.local
+
+# Signed vendor RPM binaries are verified locally, not redistributed in Git.
+deploy/mysql/patches/**/*.rpm

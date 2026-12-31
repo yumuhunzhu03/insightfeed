@@ -21,9 +21,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param batchLimit  max articles enriched per batch / fetch run (cost cap);
  *                    for fetch-all this is a global budget across all
  *                    sources in the run, not a per-source allowance
- * @param maxRetries  retries for transient LLM failures (HTTP 429, 5xx,
- *                    network/timeout); other 4xx and invalid JSON are
- *                    never retried. 0 disables retrying.
+ * @param maxRetries  retries for HTTP 429 and connection-establishment failures;
+ *                    ambiguous outcomes are not automatically retried. 0 disables retrying.
  * @param retryBackoffMs base delay for exponential backoff with jitter
  *                    between retries (Retry-After is honored up to a cap)
  */
@@ -43,6 +42,17 @@ public record LlmProperties(
         apiKey = apiKey == null ? "" : apiKey.trim();
         baseUrl = (baseUrl == null || baseUrl.isBlank())
                 ? "https://api.deepseek.com" : baseUrl.trim();
+        java.net.URI endpoint;
+        try { endpoint = java.net.URI.create(baseUrl); }
+        catch (IllegalArgumentException e) { throw new IllegalArgumentException("Invalid LLM base URL"); }
+        String host = endpoint.getHost();
+        boolean https = "https".equalsIgnoreCase(endpoint.getScheme());
+        boolean localKeyless = apiKey.isBlank() && "http".equalsIgnoreCase(endpoint.getScheme())
+                && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host));
+        if (host == null || endpoint.getRawUserInfo() != null || endpoint.getRawQuery() != null
+                || endpoint.getRawFragment() != null || (!https && !localKeyless)
+                || endpoint.getPort() == 0 || endpoint.getPort() > 65535)
+            throw new IllegalArgumentException("LLM base URL must use HTTPS without embedded credentials, query or fragment");
         model = (model == null || model.isBlank()) ? "deepseek-flash" : model.trim();
         timeoutMs = timeoutMs <= 0 ? 30_000 : Math.min(timeoutMs, 60_000);
         batchLimit = batchLimit <= 0 ? 20 : Math.min(batchLimit, 100);

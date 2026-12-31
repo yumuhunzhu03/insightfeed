@@ -121,7 +121,7 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(defaults.model()).isEqualTo("deepseek-flash");
         HttpClient httpClient = mock(HttpClient.class);
         HttpResponse<String> reply = response(200, chatResponse(
-                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), null);
+                "{\"summary\":\"S.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), null);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(reply);
         new OpenAiCompatibleLlmClient(defaults, objectMapper, httpClient).summarize("Title", "content");
@@ -142,7 +142,7 @@ class OpenAiCompatibleLlmClientTest {
                 "custom-model", 30_000, true, 20, 0, 500);
         HttpClient httpClient = mock(HttpClient.class);
         HttpResponse<String> reply = response(200, chatResponse(
-                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), null);
+                "{\"summary\":\"S.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), null);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(reply);
         new OpenAiCompatibleLlmClient(custom, objectMapper, httpClient).summarize("Title", "content");
@@ -161,7 +161,7 @@ class OpenAiCompatibleLlmClientTest {
                 "model", "deepseek-chat",
                 "choices", List.of(java.util.Map.of(
                         "message", java.util.Map.of("content",
-                                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"))),
+                                "{\"summary\":\"S.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"))),
                 "usage", java.util.Map.of(
                         "prompt_tokens", 123,
                         "completion_tokens", 45,
@@ -181,7 +181,7 @@ class OpenAiCompatibleLlmClientTest {
     void summarizeWithoutUsageReportsNullTokens() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         OpenAiCompatibleLlmClient client = clientReturning(200, chatResponse(
-                "{\"summary\":\"S.\",\"tags\":[\"ai\"]}"), httpClient);
+                "{\"summary\":\"S.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), httpClient);
 
         LlmClient.LlmSummary result = client.summarize("Title", "content");
 
@@ -196,12 +196,12 @@ class OpenAiCompatibleLlmClientTest {
     void summarizeToleratesCodeFencedJson() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         OpenAiCompatibleLlmClient client = clientReturning(200, chatResponse(
-                "```json\n{\"summary\":\"A summary.\",\"tags\":[\"tech\"]}\n```"), httpClient);
+                "```json\n{\"summary\":\"A summary.\",\"tags\":[\"tech\",\"testing\",\"news\"]}\n```"), httpClient);
 
         LlmClient.LlmSummary result = client.summarize("Title", null);
 
         assertThat(result.summary()).isEqualTo("A summary.");
-        assertThat(result.tags()).containsExactly("tech");
+        assertThat(result.tags()).containsExactly("tech", "testing", "news");
     }
 
     @Test
@@ -211,7 +211,7 @@ class OpenAiCompatibleLlmClientTest {
 
         LlmClient.LlmSummary result = client.parseSummaryJson(
                 "{\"summary\":\"  Spaced   summary.  \",\"tags\":"
-                        + "[\"Machine Learning\",\"machine learning\",\"AI,Agents\",\"extra\",\"fourth\"]}");
+                        + "[\"Machine Learning\",\"AI,Agents\",\"extra\"]}");
 
         assertThat(result.summary()).isEqualTo("Spaced summary.");
         assertThat(result.tags()).containsExactly("machine-learning", "ai-agents", "extra");
@@ -232,7 +232,7 @@ class OpenAiCompatibleLlmClientTest {
         OpenAiCompatibleLlmClient client =
                 new OpenAiCompatibleLlmClient(properties(), objectMapper, mock(HttpClient.class));
 
-        assertThatThrownBy(() -> client.parseSummaryJson("{\"tags\":[\"ai\"]}"))
+        assertThatThrownBy(() -> client.parseSummaryJson("{\"tags\":[\"ai\",\"testing\",\"news\"]}"))
                 .isInstanceOf(LlmException.class);
         assertThatThrownBy(() -> client.parseSummaryJson("{\"summary\":\"S.\",\"tags\":[]}"))
                 .isInstanceOf(LlmException.class);
@@ -257,7 +257,7 @@ class OpenAiCompatibleLlmClientTest {
         OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
                 response(429, "rate limited", null),
                 response(200, chatResponse(
-                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), null));
 
         LlmClient.LlmSummary result = client.summarize("Title", "content");
 
@@ -268,18 +268,14 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
-    void retriesAfter500sWithExponentialBackoff() throws Exception {
+    void ambiguousServerErrorDoesNotRetry() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         List<Long> sleeps = new ArrayList<>();
-        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
-                response(500, "boom", null),
-                response(503, "boom", null),
-                response(200, chatResponse(
-                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
-
-        assertThat(client.summarize("Title", "content").summary()).isEqualTo("Recovered.");
-        verify(httpClient, times(3)).send(any(HttpRequest.class), any());
-        assertThat(sleeps).containsExactly(500L, 1000L);
+        var client = retryingClient(httpClient, sleeps, response(503, "unknown", null));
+        assertThatThrownBy(() -> client.summarize("Title", "content"))
+                .isInstanceOf(LlmOutcomeUnknownException.class).hasMessageContaining("503");
+        verify(httpClient, times(1)).send(any(HttpRequest.class), any());
+        assertThat(sleeps).isEmpty();
     }
 
     @Test
@@ -289,7 +285,7 @@ class OpenAiCompatibleLlmClientTest {
         OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
                 response(429, "rate limited", "120"),
                 response(200, chatResponse(
-                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), null));
 
         client.summarize("Title", "content");
 
@@ -298,13 +294,13 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
-    void retriesAfterNetworkFailure() throws Exception {
+    void retriesOnlyConnectionEstablishmentFailure() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         List<Long> sleeps = new ArrayList<>();
         OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
-                new IOException("connection reset"),
+                new java.net.ConnectException("connection refused"),
                 response(200, chatResponse(
-                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\"]}"), null));
+                        "{\"summary\":\"Recovered.\",\"tags\":[\"ai\",\"testing\",\"news\"]}"), null));
 
         assertThat(client.summarize("Title", "content").summary()).isEqualTo("Recovered.");
         verify(httpClient, times(2)).send(any(HttpRequest.class), any());
@@ -339,21 +335,24 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
-    void retriesExhaustedThrows() throws Exception {
+    void retriesRateLimitOnlyUntilExhausted() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         List<Long> sleeps = new ArrayList<>();
-        OpenAiCompatibleLlmClient client = retryingClient(httpClient, sleeps,
-                response(500, "boom", null),
-                response(500, "boom", null),
-                response(500, "boom", null));
+        var client = retryingClient(httpClient, sleeps, response(429,"rate",null), response(429,"rate",null), response(429,"rate",null));
+        assertThatThrownBy(() -> client.summarize("Title", "content")).isInstanceOf(LlmException.class).hasMessageContaining("429");
+        verify(httpClient,times(3)).send(any(HttpRequest.class),any());
+        assertThat(sleeps).containsExactly(500L,1000L);
+    }
 
-        assertThatThrownBy(() -> client.summarize("Title", "content"))
-                .isInstanceOf(LlmException.class)
-                .hasMessageContaining("500")
-                .hasMessageNotContaining(FAKE_KEY);
-        // 1 initial attempt + maxRetries (2) retries.
-        verify(httpClient, times(3)).send(any(HttpRequest.class), any());
-        assertThat(sleeps).containsExactly(500L, 1000L);
+    @Test void ambiguousNetworkFailureAndReadTimeoutDoNotRetry() throws Exception {
+        for (var error : List.of(new IOException("connection reset"), new java.net.http.HttpTimeoutException("read timed out"))) {
+            HttpClient httpClient = mock(HttpClient.class);
+            List<Long> sleeps = new ArrayList<>();
+            var client = retryingClient(httpClient, sleeps, error);
+            assertThatThrownBy(() -> client.summarize("Title", "content")).isInstanceOf(LlmOutcomeUnknownException.class);
+            verify(httpClient,times(1)).send(any(HttpRequest.class),any());
+            assertThat(sleeps).isEmpty();
+        }
     }
 
     /** Drains a request body publisher into a string for assertions. */
@@ -380,5 +379,30 @@ class OpenAiCompatibleLlmClientTest {
             }
         });
         return body.toString();
+    }
+    @Test void rejectsInvalidSummaryAndTagShapes() {
+        var client = new OpenAiCompatibleLlmClient(properties(), objectMapper, mock(HttpClient.class));
+        assertThatThrownBy(()->client.parseSummaryJson("{\"summary\":123,\"tags\":[\"one\",\"two\",\"three\"]}"))
+            .isInstanceOf(LlmException.class);
+        assertThatThrownBy(()->client.parseSummaryJson("{\"summary\":\"S\",\"tags\":[\"one\",\"one\",\"two\"]}"))
+            .isInstanceOf(LlmException.class);
+        assertThatThrownBy(()->client.parseSummaryJson("{\"summary\":\"S\",\"tags\":[\"one\",\"two\"]}"))
+            .isInstanceOf(LlmException.class);
+    }
+    @Test void rejectsPlaintextCredentialAndEmbeddedUrlSecrets() {
+        assertThatThrownBy(()->new LlmProperties(true,"fake","http://example.invalid","mock",1000,false,1,0,0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->new LlmProperties(true,"fake","https://example.invalid/v1?q=x","mock",1000,false,1,0,0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new LlmProperties(false,"","http://127.0.0.1:12345","local",1000,false,1,0,0).isConfigured()).isFalse();
+    }
+    @Test void oversizedProviderReplyDoesNotRetry() throws Exception {
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.send(any(HttpRequest.class), any()))
+                .thenThrow(new java.io.IOException(new BoundedLlmBodyHandler.ResponseTooLarge()));
+        var client = new OpenAiCompatibleLlmClient(properties(),objectMapper,httpClient);
+        assertThatThrownBy(()->client.summarize("Title","content")).isInstanceOf(LlmException.class)
+                .hasMessageContaining("byte limit");
+        verify(httpClient,times(1)).send(any(HttpRequest.class),any());
     }
 }

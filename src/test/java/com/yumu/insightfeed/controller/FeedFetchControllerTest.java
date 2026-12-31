@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Manual fetch trigger endpoints, with the HTTP layer stubbed to serve
  * the sample feed so the test runs offline.
  */
-@SpringBootTest
+@SpringBootTest(properties = "insightfeed.admin.token=test-only-admin-token-0000000000000000")
 @AutoConfigureMockMvc
 class FeedFetchControllerTest {
 
@@ -48,7 +48,7 @@ class FeedFetchControllerTest {
         sourceRepository.deleteAll();
         source = sourceRepository.save(
                 new FeedSource("Sample Tech Feed", "https://example.com/rss.xml", "tech"));
-        when(contentFetcher.fetch(anyString()))
+        when(contentFetcher.fetch(anyString(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenAnswer(invocation -> new ClassPathResource("sample-feed.xml").getInputStream());
     }
 

@@ -17,5 +17,7 @@ package com.yumu.insightfeed.model;
 public enum SummaryStatus {
     PENDING,
     SUCCEEDED,
-    FAILED
+    FAILED,
+    EXHAUSTED,
+    UNCERTAIN
 }

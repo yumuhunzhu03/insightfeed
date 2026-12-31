@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>InsightFeed API documentation</title>
+  <link rel="stylesheet" href="/swagger-ui/swagger-ui.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="container">
+  <h1>InsightFeed API documentation</h1>
+  <p><a href="/">Back to articles</a></p>
+  <form id="docs-auth-form" autocomplete="off">
+    <label for="docs-token">Administrator token</label>
+    <input type="password" id="docs-token" required disabled autocomplete="off" spellcheck="false" maxlength="4096">
+    <button type="submit" class="btn btn-primary" disabled>Open API documentation</button>
+  </form>
+  <p id="docs-status" role="status" aria-live="polite">The specification and management APIs require authorization.</p>
+  <button id="docs-forget" type="button" hidden>Forget token and close documentation</button>
+</main>
+<div id="swagger-ui"></div>
+<script src="/swagger-ui/swagger-ui-bundle.js"></script>
+<script src="/api-docs.js"></script>
+</body>
+</html>

@@ -6,9 +6,9 @@ COPY src ./src
 RUN --mount=type=cache,id=insightfeed-maven,target=/root/.m2/repository mvn -B verify
 
 # Runtime stage
-FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+FROM eclipse-temurin:21-jre-jammy@sha256:c49679030e6d840bd2ec87f6f0fe4bef44f788db4b80128c2b09f71563aa1a7f
 WORKDIR /app
-RUN useradd --system --no-create-home appuser
+RUN test ! -e /usr/bin/pebble && command -v bash grep && useradd --system --no-create-home appuser
 COPY --from=build /app/target/insightfeed-*.jar app.jar
 USER appuser
 EXPOSE 8080

@@ -68,15 +68,21 @@ final class PinnedFeedTransport {
                     response.getEntity().getContent();
             return new Response(response.getCode(), location, new FilterInputStream(stream) {
                 @Override public void close() throws IOException {
-                    deadline.cancel(false);
-                    try { super.close(); } finally {
-                        try { response.close(); } finally { client.close(); }
-                    }
+                    // Closing an Apache entity can consume its unread body.
+                    // This transport never reuses the connection: cancel it first
+                    // (also on cap/error/redirect), then close immediately.
+                    try {
+                        request.cancel();
+                        try { response.close(org.apache.hc.core5.io.CloseMode.IMMEDIATE); }
+                        finally { client.close(org.apache.hc.core5.io.CloseMode.IMMEDIATE); }
+                    } finally { deadline.cancel(false); }
                 }
             });
         } catch (IOException | RuntimeException e) {
-            deadline.cancel(false);
-            try { client.close(); } catch (IOException ignored) {}
+            try {
+                request.cancel();
+                client.close(org.apache.hc.core5.io.CloseMode.IMMEDIATE);
+            } finally { deadline.cancel(false); }
             throw e;
         }
     }

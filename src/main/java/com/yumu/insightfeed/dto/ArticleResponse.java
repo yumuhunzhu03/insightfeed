@@ -34,7 +34,7 @@ public record ArticleResponse(
         return new ArticleResponse(
                 article.getId(),
                 article.getSource().getId(),
-                article.getSource().getName(),
+                article.getSourceNameAtFetch(),
                 article.getTitle(),
                 article.getUrl(),
                 article.getAiSummary(),

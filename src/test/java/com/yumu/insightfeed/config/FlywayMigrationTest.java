@@ -30,9 +30,9 @@ class FlywayMigrationTest {
         List<String> versions = java.util.Arrays.stream(flyway.info().applied())
                 .map(info -> info.getVersion().getVersion())
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(flyway.info().current().getVersion().getVersion())
-                .isEqualTo("7");
+                .isEqualTo("11");
     }
 
     @Test
@@ -45,6 +45,7 @@ class FlywayMigrationTest {
                 "IDX_ARTICLE_SOURCE_ID",
                 "IDX_ARTICLE_PUBLISHED_AT",
                 "IDX_ARTICLE_FETCHED_AT",
+                "IDX_ARTICLE_URL_SHA256", "UK_ARTICLE_CANONICAL_URL_SHA256",
                 "IDX_ARTICLE_SUMMARY_STATUS");
 
         List<String> tagIndexes = jdbcTemplate.queryForList(
@@ -63,6 +64,6 @@ class FlywayMigrationTest {
                 .contains("SUMMARY_STATUS", "SUMMARY_ATTEMPTS",
                         "SUMMARY_LAST_ERROR", "SUMMARY_MODEL",
                         "SUMMARY_PROMPT_VERSION", "PROMPT_TOKENS",
-                        "COMPLETION_TOKENS", "SUMMARIZED_AT");
+                        "COMPLETION_TOKENS", "SUMMARIZED_AT", "CANONICAL_URL_SHA256", "SOURCE_NAME_AT_FETCH");
     }
 }

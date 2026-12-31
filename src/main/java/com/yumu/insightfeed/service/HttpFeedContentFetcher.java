@@ -57,7 +57,11 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
 
     @Override
     public InputStream fetch(String url) throws IOException {
-        long deadline = System.nanoTime() + Duration.ofMillis(properties.readTimeoutMs()).toNanos();
+        return fetch(url, Long.MAX_VALUE);
+    }
+
+    @Override public InputStream fetch(String url, long runDeadlineNanos) throws IOException {
+        long deadline = Math.min(runDeadlineNanos, System.nanoTime() + Duration.ofMillis(properties.readTimeoutMs()).toNanos());
         URI current = httpClient == null ? urlValidator.validateForStorage(url) : urlValidator.validateForFetch(url);
         Set<String> visited = new HashSet<>();
         int redirects = 0;
@@ -98,8 +102,9 @@ public class HttpFeedContentFetcher implements FeedContentFetcher {
 
     private PinnedFeedTransport.Response send(URI uri, long deadline) throws IOException {
         if (httpClient == null) {
-            var validated = urlValidator.resolveTarget(uri);
             long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            var validated = urlValidator.resolveTarget(uri, remaining);
+            remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
             if (remaining <= 0) throw new IOException("Feed download deadline exceeded");
             return PinnedFeedTransport.get(validated, properties, remaining);
         }

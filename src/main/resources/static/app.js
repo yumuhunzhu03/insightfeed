@@ -344,13 +344,22 @@ async function fetchLatest() {
     const results = await response.json();
     const list = Array.isArray(results) ? results : [];
     const newCount = list.reduce((sum, r) => sum + (r.newCount || 0), 0);
-    const skippedCount = list.reduce((sum, r) => sum + (r.skippedCount || 0), 0);
-    const failures = list.filter((r) => r.error).length;
-    let message = `Fetch complete: ${newCount} new, ${skippedCount} skipped (duplicates) across ${list.length} source(s).`;
+    const duplicates = list.reduce((sum, r) => sum + (r.duplicateCount || 0), 0);
+    const invalid = list.reduce((sum, r) => sum + (r.invalidCount || 0), 0);
+    const deferred = list.reduce((sum, r) => sum + (r.truncatedCount || 0), 0);
+    const entryFailures = list.reduce((sum, r) => sum + (r.failedCount || 0), 0);
+    const remainingSources = Number(response.headers?.get("X-InsightFeed-Remaining-Sources") || "0");
+    const failures = list.filter((r) => r.sourceStatus === "FAILED" || (!r.sourceStatus && r.error)).length;
+    const partial = list.filter((r) => r.sourceStatus === "PARTIAL").length;
+    const attemptedSources = list.filter((r) => r.sourceStatus !== "DEFERRED").length;
+    let message = `Fetch complete: ${newCount} new, ${duplicates} duplicate(s), ${invalid} invalid, ${deferred} deferred across ${attemptedSources} attempted source(s).`;
+    if (entryFailures > 0) message += ` ${entryFailures} entries failed.`;
+    if (remainingSources > 0) message += ` ${remainingSources} source(s) deferred to later runs.`;
+    if (partial > 0) message += ` ${partial} source(s) partially processed.`;
     if (failures > 0) message += ` ${failures} source(s) failed — see server logs.`;
     state.page = 0;
     await loadArticles();
-    setStatus(message, failures > 0 && newCount === 0);
+    setStatus(message, (failures > 0 || partial > 0) && newCount === 0);
   } catch (error) {
     setStatus(`Fetch failed: ${error.message}`, true);
   } finally {
