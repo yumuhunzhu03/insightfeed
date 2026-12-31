@@ -51,7 +51,11 @@ public class FeedSourceService {
 
     public FeedSourceResponse update(Long id, FeedSourceRequest request) {
         validateUrl(request.url());
-        FeedSource source = findOrThrow(id);
+        FeedSource source = lockForEdit(id);
+        if (!source.getUrl().equals(request.url()) && articles.existsBySourceId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Source has article history; archive it and create a source with a different URL. Rename or re-enable the existing source by ID.");
+        }
         if (!source.getUrl().equals(request.url()) && repository.existsByUrl(request.url())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "A feed source with this URL already exists");
@@ -59,12 +63,12 @@ public class FeedSourceService {
         source.setName(request.name());
         source.setUrl(request.url());
         source.setCategory(request.category());
-        source.setEnabled(request.enabledOrDefault());
+        if (request.enabled() != null) source.setEnabled(request.enabled());
         return FeedSourceResponse.from(repository.save(source));
     }
 
     public void delete(Long id) {
-        FeedSource source = findOrThrow(id);
+        FeedSource source = lockForEdit(id);
         if (articles.existsBySourceId(id)) {
             // Preserve already collected articles; disabling removes it from future runs.
             source.setEnabled(false);
@@ -86,6 +90,17 @@ public class FeedSourceService {
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    private FeedSource lockForEdit(Long id) {
+        FeedSource source = repository.findForUpdate(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Feed source not found"));
+        // Expired claims can be edited; the source revision and token fence
+        // prevent a stale downloader from saving after the edit.
+        if (source.getFetchClaimToken() != null && source.getFetchClaimUntil() != null
+                && source.getFetchClaimUntil().isAfter(java.time.Instant.now()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Source fetch is in progress");
+        return source;
     }
 
     private FeedSource findOrThrow(Long id) {

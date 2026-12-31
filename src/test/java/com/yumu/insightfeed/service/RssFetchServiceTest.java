@@ -191,12 +191,102 @@ class RssFetchServiceTest {
     }
 
     @Test
-    void contentHashIgnoresCaseAndExtraWhitespace() {
+    void contentHashPreservesUrlPathCaseButNormalizesHostAndTitle() {
         String a = RssFetchService.contentHash(
                 "https://example.com/ai-agents", "AI Agents  Get Better");
         String b = RssFetchService.contentHash(
                 " https://example.com/AI-AGENTS ", "ai agents get better");
-        assertThat(a).isEqualTo(b);
+        assertThat(a).isNotEqualTo(b);
+        assertThat(a).isEqualTo(RssFetchService.contentHash("HTTPS://EXAMPLE.COM/ai-agents", "ai agents get better"));
+        assertThat(RssFetchService.contentHash("https://example.com/?q=A", "same"))
+                .isNotEqualTo(RssFetchService.contentHash("https://example.com/?q=a", "same"));
+    }
+
+    @Test void largeFeedEventuallyProcessesTheDeferredWindowAndCountsAccurately() {
+        StringBuilder xml=new StringBuilder("<rss version='2.0'><channel><title>Fixture</title><link>https://example.invalid/</link><description>Fixture</description>");
+        for(int i=0;i<501;i++) xml.append("<item><title>Item ").append(i).append("</title><link>https://example.invalid/item/").append(i).append("</link></item>");
+        xml.append("</channel></rss>");
+        FeedContentFetcher stub=url->new java.io.ByteArrayInputStream(xml.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var service=new RssFetchService(sourceRepository, articleRepository, stub, disabledSummaryService(), Clock.systemUTC());
+        var first=service.fetchSource(source.getId());
+        assertThat(first.newCount()).isEqualTo(500);
+        assertThat(first.truncatedCount()).isEqualTo(1);
+        assertThat(first.duplicateCount()).isZero();
+        var second=service.fetchSource(source.getId());
+        assertThat(second.newCount()).isEqualTo(1);
+        assertThat(second.duplicateCount()).isEqualTo(499);
+        assertThat(second.truncatedCount()).isEqualTo(1);
+        assertThat(articleRepository.count()).isEqualTo(501);
+    }
+
+    @Test void legacyHashDoesNotConflateDifferentCaseSensitivePaths() {
+        String upper = "https://example.invalid/News", lower = "https://example.invalid/news";
+        articleRepository.save(new Article(source,"Release",upper,RssFetchService.legacyHash(upper,"Release")));
+        String xml="<rss version='2.0'><channel><title>Fixture</title><link>https://example.invalid/</link><description>Fixture</description>"
+                +"<item><title>Release</title><link>"+lower+"</link></item>"
+                +"<item><title>Release</title><link>"+upper+"</link></item></channel></rss>";
+        var service=new RssFetchService(sourceRepository,articleRepository,
+                url->new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                disabledSummaryService(),Clock.systemUTC());
+        var result=service.fetchSource(source.getId());
+        assertThat(result.newCount()).isEqualTo(1);
+        assertThat(result.duplicateCount()).isEqualTo(1);
+        assertThat(articleRepository.count()).isEqualTo(2);
+    }
+
+    @Test void canonicalUrlIdentitySurvivesHostCaseAndChangedHeadline() {
+        articleRepository.save(new Article(source,"Original title","https://example.com/News?q=A","original"));
+        String xml = "<rss version='2.0'><channel><title>Fixture</title><link>https://example.com/</link><description>d</description>"
+                + "<item><title>Changed title</title><link>https://EXAMPLE.com/News?q=A</link></item>"
+                + "<item><title>Other title</title><link>https://example.com/News?q=a</link></item></channel></rss>";
+        var service=new RssFetchService(sourceRepository,articleRepository,
+                url -> new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),disabledSummaryService(),Clock.systemUTC());
+        var result=service.fetchSource(source.getId());
+        assertThat(result.newCount()).isEqualTo(1);
+        assertThat(result.duplicateCount()).isEqualTo(1);
+        assertThat(articleRepository.count()).isEqualTo(2);
+    }
+
+    @Test void lookupFailureDoesNotHidePreviouslyCommittedArticle() {
+        var faulty = org.mockito.Mockito.mock(ArticleRepository.class, org.mockito.AdditionalAnswers.delegatesTo(articleRepository));
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("synthetic"))
+                .when(faulty).existsByCanonicalUrlSha256(org.mockito.AdditionalMatchers.aryEq(com.yumu.insightfeed.model.CanonicalArticleUrl.digest("https://example.com/second-2")));
+        var candidates = new java.util.ArrayList<Article>();
+        var service=new RssFetchService(sourceRepository,faulty,
+                url -> new ByteArrayInputStream(secondFeedXml().getBytes(StandardCharsets.UTF_8)),
+                candidates::addAll, Clock.systemUTC(), System::nanoTime);
+        var result=service.fetchSource(source.getId());
+        assertThat(result.newCount()).isEqualTo(2);
+        assertThat(result.failedCount()).isEqualTo(1);
+        assertThat(result.sourceStatus()).isEqualTo("PARTIAL");
+        assertThat(articleRepository.count()).isEqualTo(2);
+        assertThat(candidates).hasSize(2);
+    }
+
+    @Test void leasedSourceIsDeferredAndDoesNotConsumeRunSlot() {
+        var now=java.time.Instant.now();
+        assertThat(sourceRepository.claim(source.getId(), "fixture", now, now.plusSeconds(60), source.getSourceVersion())).isEqualTo(1);
+        var other=sourceRepository.save(new FeedSource("Other", "https://example.com/other-feed", "test"));
+        var results=serviceServingSampleFeed().fetchAllEnabledRun();
+        assertThat(results.remainingSources()).isEqualTo(1);
+        assertThat(results.results()).hasSize(1);
+        assertThat(results.results().getFirst().sourceId()).isEqualTo(other.getId());
+    }
+
+    @Test void runDeadlineDefersUnprocessedEntriesAndResumesCursor() {
+        var ticks = new java.util.concurrent.atomic.AtomicLong();
+        var faulty = org.mockito.Mockito.mock(ArticleRepository.class, org.mockito.AdditionalAnswers.delegatesTo(articleRepository));
+        org.mockito.Mockito.doAnswer(call -> { ticks.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(121)); return false; })
+                .when(faulty).existsByCanonicalUrlSha256(org.mockito.AdditionalMatchers.aryEq(com.yumu.insightfeed.model.CanonicalArticleUrl.digest("https://example.com/second-2")));
+        var service = new RssFetchService(sourceRepository, faulty, url -> new ByteArrayInputStream(secondFeedXml().getBytes(StandardCharsets.UTF_8)),
+                ignored -> {}, Clock.systemUTC(), ticks::get);
+        var result = service.fetchSource(source.getId());
+        assertThat(result.sourceStatus()).isEqualTo("PARTIAL");
+        assertThat(result.newCount()).isEqualTo(1);
+        assertThat(result.truncatedCount()).isEqualTo(2);
+        assertThat(sourceRepository.findById(source.getId()).orElseThrow().getFetchCursor()).isEqualTo(1);
+        var normal = new RssFetchService(sourceRepository,articleRepository,url -> new ByteArrayInputStream(secondFeedXml().getBytes(StandardCharsets.UTF_8)),disabledSummaryService(),Clock.systemUTC());
+        assertThat(normal.fetchSource(source.getId()).newCount()).isEqualTo(2);
     }
 
     /** Enrichment disabled (no API key), so fetch tests stay offline. */

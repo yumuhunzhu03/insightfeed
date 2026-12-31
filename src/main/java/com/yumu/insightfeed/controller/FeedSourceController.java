@@ -68,8 +68,11 @@ public class FeedSourceController {
 
     @PostMapping("/fetch-all")
     @Operation(summary = "Fetch all enabled sources now")
-    public List<FetchResultResponse> fetchAll() {
-        return fetchService.fetchAllEnabled();
+    public org.springframework.http.ResponseEntity<List<FetchResultResponse>> fetchAll() {
+        var run = fetchService.fetchAllEnabledRun();
+        return org.springframework.http.ResponseEntity.ok()
+                .header("X-InsightFeed-Remaining-Sources", Long.toString(run.remainingSources()))
+                .body(run.results());
     }
 
     @DeleteMapping("/{id}")

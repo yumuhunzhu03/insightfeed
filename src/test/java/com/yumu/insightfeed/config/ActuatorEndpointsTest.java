@@ -16,7 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Actuator exposure is deliberately minimal: health (no details) and
  * info are reachable, everything else (metrics, env, ...) is not.
  */
-@SpringBootTest
+@SpringBootTest(properties = "insightfeed.admin.token=test-only-admin-token-0000000000000000")
 @AutoConfigureMockMvc
 class ActuatorEndpointsTest {
 

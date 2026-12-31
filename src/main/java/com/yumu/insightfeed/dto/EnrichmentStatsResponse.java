@@ -18,6 +18,8 @@ public record EnrichmentStatsResponse(
         long pending,
         long succeeded,
         long failed,
+        long exhausted,
+        long uncertain,
         long totalAttempts,
         long totalPromptTokens,
         long totalCompletionTokens,

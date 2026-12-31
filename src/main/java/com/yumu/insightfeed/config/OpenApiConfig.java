@@ -13,6 +13,11 @@ public class OpenApiConfig {
         return new OpenAPI().info(new Info()
                 .title("InsightFeed API")
                 .description("AI-powered news aggregation backend with LLM summaries")
-                .version("0.1.0"));
+                .version("0.1.0"))
+                .components(new io.swagger.v3.oas.models.Components().addSecuritySchemes("adminBearer",
+                    new io.swagger.v3.oas.models.security.SecurityScheme()
+                        .type(io.swagger.v3.oas.models.security.SecurityScheme.Type.HTTP)
+                        .scheme("bearer").description("Administrator token; public article and digest reads do not require it")))
+                .addSecurityItem(new io.swagger.v3.oas.models.security.SecurityRequirement().addList("adminBearer"));
     }
 }

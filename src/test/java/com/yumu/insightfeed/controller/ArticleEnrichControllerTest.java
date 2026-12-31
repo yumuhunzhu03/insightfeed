@@ -27,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * so the whole flow runs offline.
  */
 @SpringBootTest(properties = {
+        "insightfeed.admin.token=test-only-admin-token-0000000000000000",
         "insightfeed.llm.enabled=true",
         "insightfeed.llm.api-key=sk-test-fake-key"
 })
@@ -107,5 +108,15 @@ class ArticleEnrichControllerTest {
     void enrichMissingArticleReturns404() throws Exception {
         mockMvc.perform(post("/api/articles/{id}/enrich", 999999).header("Authorization", "Bearer test-only-admin-token-0000000000000000"))
                 .andExpect(status().isNotFound());
+    }
+    @Test void summaryRecoveryIsAdministrativeAndRequiresExplicitChargeAcknowledgement() throws Exception {
+        mockMvc.perform(get("/api/articles/summary-recovery")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/articles/{id}/summary-recovery", article.getId())
+                .contentType("application/json").content("{\"acknowledgePotentialDuplicateCharge\":true}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/articles/{id}/summary-recovery", article.getId())
+                .header("Authorization","Bearer test-only-admin-token-0000000000000000")
+                .contentType("application/json").content("{\"acknowledgePotentialDuplicateCharge\":false}"))
+                .andExpect(status().isBadRequest());
     }
 }

@@ -58,6 +58,9 @@ class TagAndObservabilityMigrationTest {
                 .load()
                 .migrate();
 
+        assertThat(jdbc.queryForList("SELECT source_name_at_fetch FROM article ORDER BY id", String.class))
+                .containsExactly("Feed", "Feed", "Feed");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM article WHERE canonical_url_sha256 IS NOT NULL", Long.class)).isEqualTo(3);
         List<String> tags = jdbc.queryForList(
                 "SELECT tag FROM article_tag WHERE article_id = 1 ORDER BY tag",
                 String.class);

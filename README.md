@@ -7,7 +7,7 @@
 
 An AI-powered news aggregation backend built with Java and Spring Boot that fetches RSS feeds, deduplicates articles, and generates LLM summaries with tags.
 
-> **Status:** RSS fetching, LLM summarization and the daily digest are live — sources can be polled hourly (opt-in) or on demand, entries are parsed with ROME and deduplicated by URL + content hash, and new articles can be enriched with an English LLM summary + 3 tags after explicitly enabling LLM calls (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
+> **Status:** RSS fetching, LLM summarization and the daily digest are implemented — sources can be polled hourly (opt-in) or on demand, entries are parsed with ROME and deduplicated by canonical URL identity and historical content hash, and new articles can be enriched with an English LLM summary + 3 tags after explicitly enabling LLM calls (see [LLM Summaries](#llm-summaries)). Without a key the app runs as before, showing content excerpts.
 
 ## Motivation
 
@@ -36,9 +36,9 @@ flowchart LR
         RSS["News / blog feeds"]
     end
     subgraph App["InsightFeed (Spring Boot)"]
-        Fetch["Fetch service<br/>(hourly + manual trigger)"]
+        Fetch["Fetch service<br/>(optional schedule + manual trigger)"]
         API["REST API<br/>/api/sources · /api/articles · /api/digest"]
-        Summary["LLM summary service<br/>(auto after fetch + manual)"]
+        Summary["LLM summary service<br/>(optional queue + manual)"]
     end
     DB[("MySQL")]
     LLM["DeepSeek API"]
@@ -51,6 +51,10 @@ flowchart LR
     API --> DB
     Client --> API
 ```
+
+V11 stores a canonical URL digest and a source display-name snapshot on each article.
+Source edits change the current feed name. Article detail and search read the snapshot.
+The documentation shell loads the protected specification using a page-only bearer token.
 
 ## Tech Stack
 
@@ -65,12 +69,14 @@ flowchart LR
 
 ### Option 1: Docker Compose (app + MySQL)
 
+**Prepare the signed vendor RPMs first:** see [the fail-closed MySQL image build](deploy/mysql/README.md). The build and MySQL healthcheck refuse missing/unpatched required packages. Vendor binaries are deliberately not stored in Git; obtain and verify the pinned files for your target architecture.
+
 ```bash
 python3 scripts/init-env.py
 docker compose up --build
 ```
 
-Then open http://localhost:8080/ for public reading. Administrative APIs require the random token from your local .env (Authorization: Bearer, never a URL parameter). The frontend asks for the token when you click Fetch latest; it is not persisted. Swagger and source administration are protected. MySQL is not published to the host; the web port is loopback-only. The database network is internal and both runtime containers drop capabilities and prevent privilege escalation.
+Then open http://localhost:8080/ for public reading. Administrative APIs require the random token from your local .env (Authorization: Bearer, never a URL parameter). The frontend asks for the token when you click Fetch latest; it is not persisted. Open the API docs link at `/api-docs.html` and enter the administrator token into its masked, memory-only form; the static shell may load publicly, but the OpenAPI specification and management operations are protected. MySQL is not published to the host; the web port is loopback-only. The database network is internal and both runtime containers drop capabilities and prevent privilege escalation.
 
 ### Option 2: Local dev (H2, no MySQL needed)
 
@@ -80,7 +86,7 @@ Requires JDK 21 and Maven.
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-The dev profile uses an in-memory H2 database and seeds a few default RSS sources. Article page: http://localhost:8080/ · Admin APIs, Swagger and H2 console require an explicit admin token; do not expose the development profile.
+The dev profile uses an in-memory H2 database and seeds a few default RSS sources. Article page: http://localhost:8080/ · Admin APIs and the OpenAPI specification require an explicit admin token; the H2 browser console is disabled. Do not expose the development profile.
 
 ### Run tests
 
@@ -95,10 +101,16 @@ A minimal article browsing page is served at http://localhost:8080/ — plain HT
 - Article cards with source, date, AI summary (or content excerpt when no summary yet), and clickable tag chips
 - Keyword search, tag filtering, and pagination
 - **Daily digest** tab: today's top articles, top tags (click to filter) and per-source counts
-- **Fetch latest** button that triggers `POST /api/sources/fetch-all` and reports new/skipped counts
+- **Fetch latest** button that triggers `POST /api/sources/fetch-all` and reports new, duplicate, invalid, deferred and failed counts
 - Feed content is treated as untrusted: rendered via `textContent` only, and links are restricted to http/https
 
 <!-- Screenshot placeholder: add docs/screenshot.png of the article page here. -->
+
+### Collection and recovery boundaries
+
+Per run, fetch-all selects at most 20 enabled sources without an active lease. `X-InsightFeed-Remaining-Sources` counts enabled sources minus actual attempted sources at the start-of-run snapshot (including actively leased and deferred sources). Each result distinguishes `COMPLETED`, `PARTIAL`, `FAILED` and `DEFERRED`. A 120-second cooperative budget stops starting downloads and entry operations; the current parse/DB operation may finish afterward, not a hard real-time SLA. Each feed processes at most 500 entries in a cyclic cursor window; the cursor advances only over processed entries. A changing feed is a snapshot, not a delivery guarantee. `skippedCount` remains the sum of duplicate/invalid/deferred counts for compatibility; duplicates, invalid entries, deferred entries and failed writes are now separate fields. Sources with article history keep their URL; rename or re-enable the existing source by ID, with the collected display name snapshotted on each article; archive and create a different URL to change feed identity. Active fetches block edits and stale leases cannot insert under a changed revision. Exact URL paths and query case are significant. Equal text from different URLs is intentionally not sufficient to discard independently published entries.
+
+Administrator-only `GET /api/articles/summary-recovery?afterId=0` lists up to 100 exhausted/uncertain jobs (no article content or keys). `POST /api/articles/{id}/summary-recovery` with JSON `{"acknowledgePotentialDuplicateCharge":true}` requeues a blocked article, records an audit event, and does **not** call the model or refund the existing reserved budget. Inspect usage before explicitly authorizing this operation. Future calls still require normal LLM switches and budget.
 
 ## Daily Digest
 
@@ -145,9 +157,11 @@ With Docker Compose, put the key in a local `.env` file instead (see `.env.examp
 Cost controls: LLM is disabled by default. Every actual HTTP attempt (including retries) reserves a request and conservative token capacity in the database before transmission. Configure LLM_DAILY_MAX_REQUESTS and LLM_DAILY_MAX_RESERVED_TOKENS (UTC day), LLM_MAX_CONCURRENT (per process), LLM_BATCH_LIMIT and LLM_MAX_OUTPUT_TOKENS. A zero daily cap stops paid traffic even with a configured key. Reservations are deliberately not refunded when usage is unknown; provider-reported tokens are recorded separately. This is a bounded request/token budget, not an exact currency or provider invoice guarantee. Atomic article leases and optimistic versions stop concurrent duplicate summarization; failed articles back off and stop automatically after three attempts. An admin may explicitly disable LLM immediately through configuration/restart.
 
 
-Transient provider failures (HTTP 429, 5xx, network/timeout) are retried up to `LLM_MAX_RETRIES` times (default 2) with exponential backoff and jitter, honoring `Retry-After` up to a 30s cap. Other 4xx responses and invalid-JSON replies are never retried.
+Only explicit HTTP 429 and connection-establishment failures are retried up to `LLM_MAX_RETRIES` times (default 2), with backoff/jitter and bounded Retry-After. Ambiguous transport errors, read timeouts, interruption, HTTP 5xx, oversized responses and unusable HTTP 200 replies park the article as UNCERTAIN, retain budget and require explicit recovery before another attempt. The durable claim is revalidated before each paid reservation.
 
-**Enrichment observability.** Every enrichment call records its outcome on the article: `summary_status` (`PENDING` / `SUCCEEDED` / `FAILED`), `summary_attempts` (one per enrich call for that article — HTTP retries inside a call do not count), the last sanitized error message (never the API key or provider body), the model, the prompt version (`v1`; bumped whenever the prompt wording changes), provider-reported prompt/completion token usage when available, and `summarized_at`. A failed article is delayed by retry backoff and stops after the configured attempt limit; the disabled/no-key path never marks failures. Aggregates are exposed at `GET /api/articles/enrichment-stats` (counts by status, attempt/token totals, last summarized time; per-article errors are never returned). Tags are stored in the `article_tag` table, so `?tag=ai` matches the whole tag exactly instead of substring-matching tags like `said` or `available`.
+**Backlog processing (opt-in).** Set `LLM_QUEUE_ENABLED=true` and keep `LLM_ENABLED=true` with a configured key to process old eligible articles at a fixed delay (`LLM_QUEUE_DELAY_MS=60000`). The queue remains disabled by default. It shares the existing daily request/token reservations and per-article claims; enabling it may incur provider charges. The LLM endpoint must use HTTPS, with no embedded credentials, query or fragment; the only HTTP exception is explicit loopback with no configured key (summarization is still disabled without a key). All successful and error response bodies are limited to 256 KiB and share an overall per-request deadline.
+
+**Enrichment observability.** Every enrichment call records its outcome on the article: `summary_status` (`PENDING` / `SUCCEEDED` / `FAILED` / `EXHAUSTED` / `UNCERTAIN`), `summary_attempts` (one per enrich call for that article — HTTP retries inside a call do not count), the last sanitized error message (never the API key or provider body), the model, the prompt version (`v1`; bumped whenever the prompt wording changes), provider-reported prompt/completion token usage when available, and `summarized_at`. A failed article is delayed by retry backoff and becomes EXHAUSTED after the attempt limit. Expired/uncertain claims are not automatically retried (an earlier provider attempt might have been charged); the disabled/no-key path never marks failures. Aggregates are exposed at `GET /api/articles/enrichment-stats` (counts by status, attempt/token totals, last summarized time; per-article errors are never returned). Tags are stored in the `article_tag` table, so `?tag=ai` matches the whole tag exactly instead of substring-matching tags like `said` or `available`.
 
 ## Security & Reliability
 
@@ -160,7 +174,7 @@ Feed URLs are user-supplied, so fetching is treated as an SSRF surface:
 - `FETCH_ALLOW_PRIVATE_ADDRESSES=true` disables the address checks for local development against a local feed. **Never enable it on a public deployment.**
 - Production requests use a dedicated HTTP transport pinned to the validated DNS addresses while preserving the URI host and TLS verification. The entire redirect chain has a download deadline; DNS workers, body size, number of sources/entries and concurrent fetches are bounded. Configure FETCH_ALLOWED_HOSTS with exact permitted names (including redirect hosts); production hosts should additionally enforce outbound network/firewall restrictions.
 
-Reliability: one failing source never blocks the others, LLM enrichment never fails a fetch, the fetch-all LLM budget is global per run, transient LLM failures retry with backoff (see above), and paged endpoints cap `size` at 100.
+Reliability: one failing source never blocks the others, committed article counts survive later entry failures, optional post-fetch LLM enrichment is asynchronously dispatched to a one-worker/one-waiting-batch queue and never delays a fetch response; full queue leaves durable pending articles for an opted-in backlog or manual trigger, and paged endpoints cap `size` at 100.
 
 ## Time, Schema & Operations
 
@@ -185,11 +199,11 @@ comma-separated `article.tags` column into the `article_tag` table
 dropping the column); V4 adds the enrichment observability columns
 and backfills `summary_status=SUCCEEDED` for articles that already
 have a summary (their token usage / summarized-at were never
-recorded and stay `NULL`). V5 adds row versions, summary leases/backoff, persistent daily budgets and an actual-request ledger. V6 adds source fetch leases and fair bounded fetch scheduling. V7 fixes MySQL URL uniqueness with a generated SHA-256 identity and adds missing time indexes. A fresh-only B1 migration avoids the original 1024-character UTF-8 index-length bug without changing V1 history. Existing duplicate URLs must be reconciled before upgrading; no rows are silently deleted.
+recorded and stay `NULL`). V5 adds row versions, summary leases/backoff, persistent daily budgets and an actual-request ledger. V6 adds source fetch leases and fair bounded fetch scheduling. V7 fixes MySQL URL uniqueness with a generated SHA-256 identity and adds missing time indexes. V8 adds summary recovery/audit and request-to-claim correlation; V9 supports indexed URL lookup in both engines; V10 adds source revisions, fetch cursors and claim-expiry indexing. V11 preflights historical canonical identities in Java, rejects conflicts by row ID before DDL, then backfills a title-independent unique URL digest and source-name snapshot (historical name is the name available at migration, not reconstructed). Stop all old application writers before migration; on conflicts, reconcile a restored backup explicitly. Existing article hashes are retained; new hashes are domain-separated, with guarded matching against historical hashes. A fresh-only B1 migration avoids the original 1024-character UTF-8 index-length bug without changing V1 history. Existing duplicate URLs must be reconciled before upgrading; no rows are silently deleted.
 
 **Upgrading an existing database** (created before Flyway by Hibernate
 `ddl-auto: update`): just start the new version.
-`baseline-on-migrate` baselines the existing schema at V1 and V2–V7
+`baseline-on-migrate` baselines the existing schema at V1 and V2–V11
 then apply on top. Back up and validate data in a separate environment first. One caveat: pre-V2 article timestamps were wall-clock
 in the old server's timezone. If that server ran in UTC (the Docker
 image does), existing values are already correct; if it ran in another
@@ -217,7 +231,7 @@ JRE runtime image ships no curl/wget.
 | `LLM_AUTO_ENRICH` | `false` | Enrich new articles right after each fetch |
 | `LLM_BATCH_LIMIT` | `20` | Max articles sent to the LLM per batch / fetch run (global across sources for fetch-all) |
 | `LLM_TIMEOUT_MS` | `30000` | Timeout for one LLM call |
-| `LLM_MAX_RETRIES` | `2` | Retries for transient LLM failures (429 / 5xx / network); other 4xx never retried |
+| `LLM_MAX_RETRIES` | `2` | Retries only for 429 and pre-transmission connection establishment; unknown outcomes require recovery |
 | `LLM_RETRY_BACKOFF_MS` | `500` | Base delay for exponential backoff with jitter between LLM retries |
 | `FETCH_SCHEDULING_ENABLED` | `false` | Enable/disable hourly background fetching |
 | `FETCH_CRON` | `0 0 * * * *` | Fetch schedule (Spring cron, default: hourly) |
@@ -235,6 +249,10 @@ For the official DeepSeek API, use the supported `deepseek-flash` model (or `dee
 See [hardening verification](docs/HARDENING-VERIFICATION.md) for tested results, remaining host/image gates and rollback considerations.
 
 Public GET routes are limited to articles, daily digest, static reading page, and health. All other routes require a single-operator bearer token (at least 32 bytes); a missing token disables management. Never put that token or a provider key in source, logs, URLs, or browser storage. Use HTTPS on a real host, keep application/database ports private, restrict SSH/egress, and do not enable development private-address fetching. No public deployment is claimed by this repository.
+
+Review the [candidate release notes and acceptance gates](docs/RELEASE.md) before deployment.
+Use an explicit utf8mb4 client for SQL imports and compare known UTF-8 bytes before running migrations.
+Keep MySQL private and verify the target image layers, host TLS and egress policy.
 
 Before upgrading, run scripts/backup.sh during a maintenance window and retain encrypted off-host backups. Verify the checksum and restore to a separate database before a public release; do not roll an older app back against a newly migrated schema without restoring its matching backup. Use scripts/health-check.sh and host/cloud alerts for disk, memory, availability and certificate expiration.
 
@@ -296,7 +314,9 @@ src/main/java/com/yumu/insightfeed
 - [x] Engineering round: UTC instant timestamps, Flyway migrations + Hibernate validate, article indexes, Actuator health/info with Compose healthcheck
 - [x] Tag table refactor (exact tag filtering) and LLM enrichment observability (status/attempts/token usage + stats endpoint)
 - [ ] Redis cache for hot articles (optional)
-- [ ] Testcontainers MySQL integration tests (MySQL migrations are reviewed but not yet executed against a live MySQL)
+- [ ] Testcontainers MySQL integration tests
+
+Further implementation verification and deployment gates: [second hardening pass](docs/RELEASE.md). The tested H2 path is not a substitute for upgrading a separate MySQL copy and inspecting target-host query plans before deployment.
 
 ## License
 

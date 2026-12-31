@@ -32,10 +32,12 @@ public class ScheduledFetchJob {
 
     @Scheduled(cron = "${insightfeed.fetch.cron:0 0 * * * *}")
     public void fetchAllEnabledSources() {
-        List<FetchResultResponse> results = fetchService.fetchAllEnabled();
+        var run = fetchService.fetchAllEnabledRun();
+        List<FetchResultResponse> results = run.results();
         int newArticles = results.stream().mapToInt(FetchResultResponse::newCount).sum();
-        long failures = results.stream().filter(r -> r.error() != null).count();
-        log.info("Scheduled fetch finished: {} sources, {} new articles, {} failures",
-                results.size(), newArticles, failures);
+        long failures = results.stream().filter(r -> "FAILED".equals(r.sourceStatus())).count();
+        long partial = results.stream().filter(r -> "PARTIAL".equals(r.sourceStatus())).count();
+        log.info("Scheduled fetch finished: {} result(s), {} new articles, {} failed sources, {} partial sources, {} deferred sources",
+                results.size(), newArticles, failures, partial, run.remainingSources());
     }
 }

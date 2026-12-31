@@ -15,11 +15,11 @@ cleanup(){ "$d" rm -fv "$fresh" "$app" "$db" >/dev/null 2>&1 || true; "$d" netwo
 trap cleanup EXIT
 "$d" network create "$net" >/dev/null
 "$d" run -d --name "$db" --network "$net" --memory 700m -e MYSQL_ROOT_PASSWORD="$rootpw" -e MYSQL_DATABASE=insightfeed_qa -e MYSQL_USER=qa -e MYSQL_PASSWORD="$apppw" mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --innodb-buffer-pool-size=96M >/dev/null
-mysqlqa(){ "$d" exec -i -e MYSQL_PWD="$rootpw" "$db" mysql -uroot -N "$@"; }
+mysqlqa(){ "$d" exec -i -e MYSQL_PWD="$rootpw" "$db" mysql --default-character-set=utf8mb4 -uroot -N "$@"; }
 n=0; until mysqlqa -e 'SELECT 1' >/dev/null 2>&1; do n=$((n+1)); [ "$n" -le 45 ] || { echo 'Scratch DB did not start'; exit 1; }; sleep 2; done
 echo 'QA MySQL started'
-"$d" exec "$source" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --no-data --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"' | mysqlqa insightfeed_qa
-"$d" exec "$source" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --no-create-info --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE" flyway_schema_history' | mysqlqa insightfeed_qa
+"$d" exec "$source" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --default-character-set=utf8mb4 -uroot --no-data --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"' | mysqlqa insightfeed_qa
+"$d" exec "$source" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --default-character-set=utf8mb4 -uroot --no-create-info --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE" flyway_schema_history' | mysqlqa insightfeed_qa
 mysqlqa insightfeed_qa <<'SQL'
 INSERT INTO feed_source(id,name,url,category,enabled,created_at,updated_at) VALUES (1,'Synthetic QA source','https://example.com/test.xml','qa',TRUE,UTC_TIMESTAMP(),UTC_TIMESTAMP());
 INSERT INTO article(id,source_id,title,url,ai_summary,content_hash,fetched_at,published_at,summary_status,summary_attempts) VALUES(1,1,'Synthetic QA article','https://example.com/test-article','Synthetic existing summary','qa-hash',UTC_TIMESTAMP(),UTC_TIMESTAMP(),'SUCCEEDED',1);
@@ -47,7 +47,7 @@ check 204 -X DELETE -H "Authorization: Bearer $token" "$base/api/sources/1"
 [ "$(mysqlqa insightfeed_qa -e 'SELECT COUNT(*) FROM article')" = 1 ]
 if mysqlqa insightfeed_qa -e "INSERT INTO article(source_id,title,url,content_hash,fetched_at,summary_status,summary_attempts,row_version) VALUES(1,'Duplicate','https://example.com/test-article','other-hash',UTC_TIMESTAMP(),'PENDING',0,0)" 2>/dev/null; then echo 'URL uniqueness failed'; exit 1; fi
 echo 'Admin/public permissions, archive preservation, URL uniqueness PASS'
-"$d" exec -e MYSQL_PWD="$rootpw" "$db" mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF insightfeed_qa > "$scratch/backup.sql"
+"$d" exec -e MYSQL_PWD="$rootpw" "$db" mysqldump --default-character-set=utf8mb4 -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF insightfeed_qa > "$scratch/backup.sql"
 test -s "$scratch/backup.sql"
 shasum -a 256 "$scratch/backup.sql" > "$scratch/backup.sha256"
 shasum -c "$scratch/backup.sha256" >/dev/null

@@ -69,9 +69,18 @@ public class LlmRequestBudget {
         try {
             LocalDate day = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
             String requestId = UUID.randomUUID().toString();
+            LlmRequestContext.Claim claim = LlmRequestContext.current();
             for (int attempt = 0; attempt < 3; attempt++) {
                 try {
                     tx.executeWithoutResult(status -> {
+                        if (claim != null) {
+                            var active = db.queryForList("""
+                                SELECT id FROM article WHERE id=? AND summary_claim_id=?
+                                  AND summary_claim_until>? AND summary_status IN ('PENDING','FAILED') FOR UPDATE
+                                """, claim.articleId(), claim.claimId(), Timestamp.from(clock.instant()));
+                            if (active.isEmpty()) throw new LlmOutcomeUnknownException(
+                                    "Summary lease no longer active; administrator review required", null);
+                        }
                         Integer exists = db.queryForObject(
                             "SELECT COUNT(*) FROM llm_daily_budget WHERE budget_date=?", Integer.class, day);
                         if (exists == null || exists == 0)
@@ -84,9 +93,10 @@ public class LlmRequestBudget {
                         if (updated != 1) throw new LlmBudgetUnavailableException();
                         db.update("""
                             INSERT INTO llm_request_usage
-                            (request_id,budget_date,started_at,reserved_tokens,outcome)
-                            VALUES (?,?,?,?,'STARTED')
-                            """, requestId, day, Timestamp.from(clock.instant()), reservedTokens);
+                            (request_id,budget_date,started_at,reserved_tokens,outcome,article_id,claim_id)
+                            VALUES (?,?,?,?,'STARTED',?,?)
+                            """, requestId, day, Timestamp.from(clock.instant()), reservedTokens,
+                                claim == null ? null : claim.articleId(), claim == null ? null : claim.claimId());
                     });
                     return requestId;
                 } catch (DuplicateKeyException race) {
@@ -107,6 +117,8 @@ public class LlmRequestBudget {
                 UPDATE llm_request_usage SET finished_at=?, outcome=?, prompt_tokens=?,completion_tokens=?
                 WHERE request_id=? AND outcome='STARTED'
                 """, Timestamp.from(clock.instant()), outcome, promptTokens, completionTokens, id);
+        } catch (RuntimeException storageFailure) {
+            throw new LlmOutcomeUnknownException(storageFailure);
         } finally {
             parallel.release();
         }

@@ -60,23 +60,32 @@ public class RssFetchService {
     private final FeedSourceRepository sourceRepository;
     private final ArticleRepository articleRepository;
     private final FeedContentFetcher contentFetcher;
-    private final SummaryService summaryService;
+    private final java.util.function.Consumer<List<Article>> dispatchSummaries;
+    private final java.util.function.LongSupplier nanoTime;
     private final Clock clock;
     private final java.util.concurrent.Semaphore concurrentFetches = new java.util.concurrent.Semaphore(2);
     private static final int MAX_ENTRIES_PER_FEED = 500;
     private static final long MAX_RUN_SECONDS = 120;
 
-    public RssFetchService(FeedSourceRepository sourceRepository,
-                           ArticleRepository articleRepository,
-                           FeedContentFetcher contentFetcher,
-                           SummaryService summaryService,
-                           Clock clock) {
-        this.sourceRepository = sourceRepository;
-        this.articleRepository = articleRepository;
-        this.contentFetcher = contentFetcher;
-        this.summaryService = summaryService;
-        this.clock = clock;
+    @org.springframework.beans.factory.annotation.Autowired
+    public RssFetchService(FeedSourceRepository sourceRepository, ArticleRepository articleRepository,
+                           FeedContentFetcher contentFetcher, SummaryAutoEnrichmentDispatcher dispatcher, Clock clock) {
+        this(sourceRepository, articleRepository, contentFetcher, dispatcher::dispatch, clock, System::nanoTime);
     }
+    /** Synchronous test seam only: production uses the bounded dispatcher. */
+    RssFetchService(FeedSourceRepository sources, ArticleRepository articles, FeedContentFetcher fetcher,
+                    SummaryService summary, Clock clock) {
+        this(sources, articles, fetcher, summary::enrichNewArticles, clock, System::nanoTime);
+    }
+    RssFetchService(FeedSourceRepository sources, ArticleRepository articles, FeedContentFetcher fetcher,
+                    java.util.function.Consumer<List<Article>> dispatcher, Clock clock,
+                    java.util.function.LongSupplier nanoTime) {
+        this.sourceRepository = sources; this.articleRepository = articles;
+        this.contentFetcher = fetcher; this.dispatchSummaries = dispatcher;
+        this.clock = clock; this.nanoTime = nanoTime;
+    }
+    private long deadline() { return nanoTime.getAsLong() + java.util.concurrent.TimeUnit.SECONDS.toNanos(MAX_RUN_SECONDS); }
+    private boolean expired(long deadline) { return nanoTime.getAsLong() >= deadline; }
 
     /** Fetches one source by id (manual trigger). 404 if it does not exist. */
     public FetchResultResponse fetchSource(Long sourceId) {
@@ -96,14 +105,20 @@ public class RssFetchService {
      * not a per-source allowance. Fetch results and counts are
      * unaffected by enrichment outcomes.
      */
-    public List<FetchResultResponse> fetchAllEnabled() {
-        List<FeedSource> sources = sourceRepository.findDueSources();
+    public List<FetchResultResponse> fetchAllEnabled() { return fetchAllEnabledRun().results(); }
+
+    public record FetchRun(List<FetchResultResponse> results, long remainingSources) {}
+    public FetchRun fetchAllEnabledRun() {
+        long stopAt = deadline();
+        long enabled = sourceRepository.countByEnabledTrue();
+        List<FeedSource> sources = sourceRepository.findDueSources(clock.instant());
         List<FetchResultResponse> results = new ArrayList<>();
         List<Article> allSaved = new ArrayList<>();
-        long stopAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(MAX_RUN_SECONDS);
+        long attemptedSources = 0;
         for (FeedSource source : sources) {
-            if (System.nanoTime() >= stopAt) break;
-            FetchOutcome outcome = fetchInternal(source);
+            if (expired(stopAt)) break;
+            FetchOutcome outcome = fetchInternal(source, stopAt);
+            if (!"DEFERRED".equals(outcome.result().sourceStatus())) attemptedSources++;
             results.add(outcome.result());
             // Preserve counts for all stored articles while bounding the auto-enrichment candidate list.
             int remaining = Math.max(0, 100 - allSaved.size());
@@ -111,7 +126,7 @@ public class RssFetchService {
                 allSaved.addAll(outcome.savedArticles().subList(0, Math.min(remaining, outcome.savedArticles().size())));
         }
         enrichQuietly(allSaved);
-        return results;
+        return new FetchRun(results, Math.max(0, enabled - attemptedSources));
     }
 
     /**
@@ -120,92 +135,121 @@ public class RssFetchService {
      * problems — they are returned as an error result.
      */
     public FetchResultResponse fetchSource(FeedSource source) {
-        FetchOutcome outcome = fetchInternal(source);
+        FetchOutcome outcome = fetchInternal(source, deadline());
         enrichQuietly(outcome.savedArticles());
         return outcome.result();
     }
 
     /** One source's fetch result plus the articles it newly stored. */
-    private record FetchOutcome(FetchResultResponse result, List<Article> savedArticles) {
+    private record FetchOutcome(FetchResultResponse result, List<Article> savedArticles, long nextCursor) {
     }
 
-    private FetchOutcome fetchInternal(FeedSource source) {
-        if (!concurrentFetches.tryAcquire()) return unavailable(source);
+    private FetchOutcome fetchInternal(FeedSource source, long deadline) {
+        if (expired(deadline) || !concurrentFetches.tryAcquire()) return unavailable(source);
         String claim = java.util.UUID.randomUUID().toString();
         boolean claimed = false;
+        long nextCursor = -1;
+        FetchOutcome stored = null;
         try {
             java.time.Instant now = clock.instant();
-            claimed = sourceRepository.claim(source.getId(), claim, now, now.plusSeconds(900)) == 1;
+            claimed = sourceRepository.claim(source.getId(), claim, now, now.plusSeconds(900), source.getSourceVersion()) == 1;
             if (!claimed) return unavailable(source);
-            try (InputStream input = contentFetcher.fetch(source.getUrl())) {
+            FeedSource claimedSource = sourceRepository.findById(source.getId()).orElseThrow();
+            if (!claim.equals(claimedSource.getFetchClaimToken())) return unavailable(source);
+            if (expired(deadline)) return unavailable(source);
+            try (InputStream input = contentFetcher.fetch(claimedSource.getUrl(), deadline)) {
             SyndFeedInput parser = new SyndFeedInput();
             parser.setAllowDoctypes(false);
             SyndFeed feed = parser.build(new XmlReader(input));
-            return storeEntries(source, feed.getEntries());
+            stored = storeEntries(claimedSource, feed.getEntries(), claim, deadline);
+            nextCursor = stored.nextCursor();
+            return stored;
             }
         } catch (Exception e) {
+            if (stored != null) return stored; // a stream-close failure cannot undo committed rows
             // Source id only: the stored URL is not echoed into logs.
             log.warn("Failed to fetch feed source {}: {}", source.getId(), e.getClass().getSimpleName());
             return new FetchOutcome(
                     FetchResultResponse.failure(source.getId(), source.getName(),
-                            e.getClass().getSimpleName() + ": feed unavailable"), List.of());
+                            e.getClass().getSimpleName() + ": feed unavailable"), List.of(), -1);
         } finally {
-            try { if (claimed) sourceRepository.release(source.getId(), claim, clock.instant()); }
+            try { if (claimed) sourceRepository.release(source.getId(), claim, clock.instant(), nextCursor, source.getSourceVersion()); }
+            catch (RuntimeException releaseFailure) { log.warn("Feed lease release failed for source {}", source.getId()); }
             finally { concurrentFetches.release(); }
         }
     }
 
     private static FetchOutcome unavailable(FeedSource source) {
-        return new FetchOutcome(FetchResultResponse.failure(source.getId(), source.getName(),
-                "Source disabled, already fetching, or concurrency limit reached"), List.of());
+        return new FetchOutcome(FetchResultResponse.deferred(source.getId(), source.getName(),
+                "Source disabled, already fetching, run deadline or concurrency limit reached"), List.of(), -1);
     }
 
-    private FetchOutcome storeEntries(FeedSource source, List<SyndEntry> entries) {
-        int skippedCount = 0;
+    private FetchOutcome storeEntries(FeedSource source, List<SyndEntry> entries, String claim, long deadline) {
+        int duplicate = 0, invalid = 0, errors = 0, visited = 0;
         List<Article> saved = new ArrayList<>();
-        // Also dedupe within this batch: a feed can list the same story twice.
-        Set<String> seenUrls = new HashSet<>();
-        Set<String> seenHashes = new HashSet<>();
-
-        int processed = 0, errors = 0;
-        for (SyndEntry entry : entries) {
-            if (processed++ >= MAX_ENTRIES_PER_FEED) { skippedCount++; continue; }
+        Set<String> seenUrls = new HashSet<>(), seenHashes = new HashSet<>();
+        int n = entries.size(), window = Math.min(n, MAX_ENTRIES_PER_FEED);
+        int start = n == 0 ? 0 : (int)Math.floorMod(source.getFetchCursor(), n);
+        for (int i = 0; i < window; i++) {
+            if (expired(deadline)) break;
+            visited++;
+            SyndEntry entry = entries.get((start + i) % n);
             Article article;
             try { article = toArticle(source, entry); }
-            catch (RuntimeException badEntry) { errors++; continue; }
-            if (article == null
-                    || !seenUrls.add(article.getUrl())
-                    || !seenHashes.add(article.getContentHash())
-                    || articleRepository.existsByUrl(article.getUrl())
-                    || articleRepository.existsByContentHash(article.getContentHash())) {
-                skippedCount++;
-                continue;
-            }
+            catch (RuntimeException badEntry) { invalid++; continue; }
+            if (article == null) { invalid++; continue; }
+            String canonical = canonicalUrl(article.getUrl());
             try {
-                saved.add(articleRepository.saveAndFlush(article));
+                if (seenUrls.contains(canonical) || seenHashes.contains(article.getContentHash()) || existsCanonicalUrl(article.getUrl())
+                        || articleRepository.existsByContentHash(article.getContentHash()) || matchesLegacyIdentity(article.getUrl(), entry.getTitle())) {
+                    seenUrls.add(canonical); seenHashes.add(article.getContentHash()); duplicate++; continue;
+                }
+                if (expired(deadline)) { visited--; break; }
+                saved.add(articleRepository.saveClaimed(article, sourceRepository, claim, source.getSourceVersion(), clock.instant()));
+                seenUrls.add(canonical); seenHashes.add(article.getContentHash());
             } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
-                if (articleRepository.existsByUrl(article.getUrl()) ||
-                        articleRepository.existsByContentHash(article.getContentHash())) skippedCount++;
-                else errors++;
+                try {
+                    if (existsCanonicalUrl(article.getUrl()) || articleRepository.existsByContentHash(article.getContentHash())) {
+                        seenUrls.add(canonical); seenHashes.add(article.getContentHash()); duplicate++;
+                    } else errors++;
+                } catch (RuntimeException lookupFailure) { errors++; }
             } catch (RuntimeException badEntry) {
                 errors++;
-                log.warn("Article storage failed for source {}", source.getId());
+                log.warn("Article lookup/storage failed for source {}", source.getId());
             }
         }
-
-        log.info("Fetched source {} ({}): {} entries, {} new, {} skipped",
-                source.getId(), source.getName(), entries.size(), saved.size(), skippedCount);
+        long nextCursor = n == 0 ? 0 : (start + visited) % n;
+        int truncated = n - visited;
+        int skipped = duplicate + invalid + truncated;
+        boolean timedOut = visited < window;
+        log.info("Fetched source {}: {} entries, {} new, {} duplicate, {} invalid, {} deferred, {} failed",
+                source.getId(), n, saved.size(), duplicate, invalid, truncated, errors);
+        String error = errors > 0 ? errors + " entries failed; other valid entries were retained" : null;
+        if (timedOut) error = (error == null ? "" : error + "; ") + "Run deadline reached; remaining entries deferred";
         return new FetchOutcome(new FetchResultResponse(source.getId(), source.getName(),
-                entries.size(), saved.size(), skippedCount,
-                errors > 0 ? errors + " entries failed; other valid entries were retained" : null), saved);
+                n, saved.size(), skipped, duplicate, invalid, truncated, errors, error,
+                timedOut || errors > 0 ? "PARTIAL" : "COMPLETED"), saved, nextCursor);
+    }
+
+    private boolean existsCanonicalUrl(String url) {
+        return articleRepository.existsByCanonicalUrlSha256(com.yumu.insightfeed.model.CanonicalArticleUrl.digest(url));
+    }
+    private boolean matchesLegacyIdentity(String url, String title) {
+        // V1 identity lowercased the whole URL. Only accept an old hash hit
+        // if its real stored URL is equivalent (do not conflate path/query case).
+        return articleRepository.findByContentHash(legacyHash(url, title))
+                .map(a -> {
+                    try { return canonicalUrl(a.getUrl()).equals(canonicalUrl(url)); }
+                    catch (RuntimeException oldInvalidUrl) { return false; }
+                }).orElse(false);
     }
 
     /** LLM enrichment must never fail a fetch that already stored articles. */
     private void enrichQuietly(List<Article> saved) {
         try {
-            summaryService.enrichNewArticles(saved);
+            dispatchSummaries.accept(saved);
         } catch (RuntimeException e) {
-            log.warn("Post-fetch enrichment failed: {}", e.getMessage());
+            log.warn("Post-fetch enrichment failed; pending rows retained");
         }
     }
 
@@ -221,7 +265,7 @@ public class RssFetchService {
             if (!("http".equalsIgnoreCase(link.getScheme()) || "https".equalsIgnoreCase(link.getScheme()))
                     || link.getHost() == null || link.getUserInfo() != null) return null;
         } catch (IllegalArgumentException invalid) { return null; }
-        Article article = new Article(source, truncate(title, 512), url, contentHash(url, title));
+        Article article = new Article(source, truncate(title, 512), url, contentHash(url, truncate(title, 512)));
         if (entry.getDescription() != null) {
             article.setContent(cleanText(entry.getDescription().getValue()));
         }
@@ -237,23 +281,23 @@ public class RssFetchService {
     }
 
     /**
-     * SHA-256 of the normalized URL + title. Normalizing (trim, lowercase,
-     * collapsed whitespace) means the same story with slightly different
-     * casing or spacing still hashes identically.
+     * V2 identity: only scheme and hostname are case-insensitive. Path/query/
+     * fragment bytes stay distinct. Cross-URL equal body text is not sufficient
+     * to collapse separately published articles. Old hashes remain untouched.
      */
     static String contentHash(String url, String title) {
-        String normalized = normalize(url) + "\n" + normalize(title);
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(normalized.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            // SHA-256 is guaranteed to exist on every JVM.
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
+        return HexFormat.of().formatHex(sha256("v2\n" + canonicalUrl(url) + "\n" + normalizeTitle(title)));
     }
-
-    private static String normalize(String value) {
+    static String legacyHash(String url, String title) {
+        return HexFormat.of().formatHex(sha256(normalizeTitle(url) + "\n" + normalizeTitle(title)));
+    }
+    private static byte[] sha256(String value) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    static String canonicalUrl(String value) { return com.yumu.insightfeed.model.CanonicalArticleUrl.canonical(value); }
+    private static String normalizeTitle(String value) {
         return value.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 

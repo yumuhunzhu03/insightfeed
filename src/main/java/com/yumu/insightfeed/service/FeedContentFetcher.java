@@ -20,4 +20,7 @@ public interface FeedContentFetcher {
      * @throws IOException if the feed cannot be downloaded
      */
     InputStream fetch(String url) throws IOException;
+
+    /** Production transport bounds its own deadline by the enclosing fetch run. */
+    default InputStream fetch(String url, long runDeadlineNanos) throws IOException { return fetch(url); }
 }

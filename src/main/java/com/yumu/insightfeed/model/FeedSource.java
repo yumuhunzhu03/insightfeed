@@ -22,6 +22,20 @@ public class FeedSource {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @jakarta.persistence.Version
+    @Column(name = "source_version", nullable = false)
+    private long sourceVersion;
+    @Column(name = "fetch_claim_token", insertable = false, updatable = false)
+    private String fetchClaimToken;
+    @Column(name = "fetch_claim_until", insertable = false, updatable = false)
+    private java.time.Instant fetchClaimUntil;
+    public java.time.Instant getFetchClaimUntil() { return fetchClaimUntil; }
+    @Column(name = "fetch_cursor", insertable = false, updatable = false)
+    private long fetchCursor;
+    public long getSourceVersion() { return sourceVersion; }
+    public String getFetchClaimToken() { return fetchClaimToken; }
+    public long getFetchCursor() { return fetchCursor; }
+
     @Column(nullable = false, length = 100)
     private String name;
 

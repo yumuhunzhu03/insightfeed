@@ -27,7 +27,12 @@ public class ArticleController {
     private final SummaryService summaryService;
     private final com.yumu.insightfeed.service.LlmRequestBudget budget;
 
-    public ArticleController(ArticleService service, SummaryService summaryService, com.yumu.insightfeed.service.LlmRequestBudget budget) {
+    private final com.yumu.insightfeed.service.SummaryRecoveryService recovery;
+
+    public ArticleController(ArticleService service, SummaryService summaryService,
+            com.yumu.insightfeed.service.LlmRequestBudget budget,
+            com.yumu.insightfeed.service.SummaryRecoveryService recovery) {
+        this.recovery = recovery;
         this.service = service;
         this.summaryService = summaryService;
         this.budget = budget;
@@ -52,6 +57,17 @@ public class ArticleController {
 
     @GetMapping("/request-usage")
     public java.util.Map<String,Object> requestUsage() { return budget.today(); }
+
+    @GetMapping("/summary-recovery")
+    public java.util.List<java.util.Map<String,Object>> blockedSummaries(@RequestParam(defaultValue = "0") long afterId) { return recovery.blocked(afterId); }
+
+    public record RecoveryRequest(boolean acknowledgePotentialDuplicateCharge) {}
+
+    @PostMapping("/{id}/summary-recovery")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void recover(@PathVariable Long id, @org.springframework.web.bind.annotation.RequestBody RecoveryRequest request) {
+        recovery.requeue(id, request.acknowledgePotentialDuplicateCharge());
+    }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get an article by id")

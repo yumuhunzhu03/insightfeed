@@ -51,4 +51,26 @@ class PinnedFeedTransportTest {
             assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)).isLessThan(2000);
         } finally { server.stop(0); }
     }
+    @Test void earlyCloseDoesNotDrainLargeSlowResponse() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var release = new CountDownLatch(1);
+        server.createContext("/slow-redirect", x -> {
+            try (var out=x.getResponseBody()) {
+                x.getResponseHeaders().add("Location", "/other");
+                x.sendResponseHeaders(302, 100000);
+                out.write(1); out.flush();
+                release.await(5, TimeUnit.SECONDS);
+            } catch(Exception ignored) {}
+        });
+        server.start();
+        try {
+            var uri=URI.create("http://test.invalid:"+server.getAddress().getPort()+"/slow-redirect");
+            var target=new FeedUrlValidator.ValidatedTarget(uri,new InetAddress[]{InetAddress.getByName("127.0.0.1")});
+            var p=new FetchProperties(1000,3000,"test",true,0,1024);
+            var response=PinnedFeedTransport.get(target,p,3000);
+            long start=System.nanoTime();
+            response.body().close();
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)).isLessThan(1500);
+        } finally { release.countDown(); server.stop(0); }
+    }
 }

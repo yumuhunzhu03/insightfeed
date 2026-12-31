@@ -56,6 +56,10 @@ public class Article {
     @Column(name = "summary_claim_until")
     private Instant summaryClaimUntil;
 
+    @Column(name = "summary_claim_id", length = 36)
+    private String summaryClaimId;
+    public String getSummaryClaimId() { return summaryClaimId; }
+
     @Column(name = "summary_next_retry_at")
     private Instant summaryNextRetryAt;
 
@@ -69,6 +73,19 @@ public class Article {
     // MySQL V7 enforces URL uniqueness with generated SHA-256; H2 V1 uses a full unique index.
     @Column(nullable = false, length = 1024)
     private String url;
+
+    @Column(name = "url_sha256", columnDefinition = "BINARY(32)", insertable = false, updatable = false)
+    private byte[] urlSha256;
+
+    @Column(name = "canonical_url_sha256", columnDefinition = "BINARY(32)", nullable = false)
+    private byte[] canonicalUrlSha256;
+
+    @Column(name = "source_name_at_fetch", nullable = false, updatable = false, length = 100)
+    private String sourceNameAtFetch;
+
+    public String getSourceNameAtFetch() {
+        return sourceNameAtFetch == null ? source.getName() : sourceNameAtFetch;
+    }
 
     @Column(columnDefinition = "TEXT")
     private String content;
@@ -132,6 +149,8 @@ public class Article {
 
     @PrePersist
     void onCreate() {
+        canonicalUrlSha256 = CanonicalArticleUrl.digest(url);
+        sourceNameAtFetch = source.getName();
         // The fetch service sets fetchedAt from its injected Clock; this
         // is only a fallback for articles created any other way.
         if (this.fetchedAt == null) {
@@ -170,6 +189,7 @@ public class Article {
 
     public void setUrl(String url) {
         this.url = url;
+        this.canonicalUrlSha256 = CanonicalArticleUrl.digest(url);
     }
 
     public String getContent() {

@@ -1,0 +1,13 @@
+# Fail-closed MySQL base image gate
+
+The app uses the pinned Oracle Linux 9.9 MySQL 8.4 image, but its original shadow-utils and sqlite-libs RPMs require two signed Oracle package updates. This build intentionally fails if the corresponding RPMs are missing, checksums differ, signatures fail or final installed versions differ. It does not silently select an unpatched base or download mutable packages.
+
+Place the two official vendor RPM files listed in the relevant platform's `patches/<architecture>/ORACLE-PINS.sha256` alongside that manifest. Acquire them from the official Oracle Linux 9 repositories, verify vendor signatures and pinned SHA-256 values. The RPMs are not tracked in Git. Never change a manifest merely to accept mismatching files. Supported build inputs: arm64 and amd64; verify each target platform separately. This is a bounded patch gate, not proof that every operating-system or MySQL vulnerability is fixed.
+
+Build: `docker build --network none -t insightfeed-mysql:ol9-minimal-20261231 deploy/mysql`. The fixed base must already be available locally; a controlled image acquisition can precede the build. The final runtime is intentionally non-root-only (UID 999); the original vendor entrypoint remains in place. The optional mysql-shell package is removed via RPM dependency checks, and the unowned gosu helper is removed because the original entrypoint calls it only when UID=0 (unsupported in this image). Required mysqld, mysql, mysqldump and mysqladmin commands remain. The patched image runtime healthcheck also verifies both installed package versions and the absence of those optional components, so an unpatched image cannot satisfy the app startup dependency. Then use `docker compose up --build` as normal after generating private configuration. Always repeat target-image scanning, runtime isolation and host/TLS acceptance before any public deployment.
+
+## Runtime layout
+
+The pinned [official MySQL image](https://hub.docker.com/_/mysql) is the preparation stage. After the [Oracle Linux 9](https://yum.oracle.com/oracle-linux-9.html) update checks, the final stage copies its resulting filesystem into scratch. This retains RPM metadata, license files, the server, classic clients and the vendor entrypoint without inheriting deleted tools in lower layers. The resulting image is a project build. Its upstream image and build cache are separate scan targets.
+
+The runtime declares UID/GID 999, the data volume, port 3306 and the vendor entrypoint explicitly. Keep the Compose tmpfs mounts and private network. Do not run it as root. Back up with scripts/backup.sh and verify a separate restore before replacing any existing instance.

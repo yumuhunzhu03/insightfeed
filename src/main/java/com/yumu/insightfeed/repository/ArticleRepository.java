@@ -15,9 +15,24 @@ import java.util.Optional;
 public interface ArticleRepository extends JpaRepository<Article, Long> {
 
     boolean existsByUrl(String url);
+    boolean existsByUrlSha256AndUrl(byte[] urlSha256, String url);
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout", value = "5000"))
+    boolean existsByCanonicalUrlSha256(byte[] canonicalUrlSha256);
+    Optional<Article> findByContentHash(String contentHash);
 
     boolean existsByContentHash(String contentHash);
     boolean existsBySourceId(Long sourceId);
+
+    /** Check lease and revision under the same source-row lock as the insert. */
+    @org.springframework.transaction.annotation.Transactional(timeout = 10)
+    default Article saveClaimed(Article article, FeedSourceRepository sources, String token, long version, Instant now) {
+        var source = sources.findForUpdate(article.getSource().getId()).orElseThrow();
+        if (source.getSourceVersion() != version || !token.equals(source.getFetchClaimToken()) || !source.isEnabled()
+                || source.getFetchClaimUntil() == null || !source.getFetchClaimUntil().isAfter(now))
+            throw new IllegalStateException("Source changed during fetch");
+        article.setSource(source);
+        return saveAndFlush(article);
+    }
 
     /**
      * Paged article search. Both filters are optional:
@@ -37,7 +52,7 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
                    OR LOWER(a.title) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '!'
                    OR LOWER(a.content) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '!')
               AND (:tag IS NULL
-                   OR LOWER(t) = LOWER(:tag))
+                   OR t = LOWER(:tag))
             """,
             countQuery = """
             SELECT COUNT(DISTINCT a) FROM Article a
@@ -46,7 +61,7 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
                    OR LOWER(a.title) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '!'
                    OR LOWER(a.content) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '!')
               AND (:tag IS NULL
-                   OR LOWER(t) = LOWER(:tag))
+                   OR t = LOWER(:tag))
             """)
     Page<Article> search(@Param("keyword") String keyword,
                          @Param("tag") String tag,
@@ -66,27 +81,45 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
     @Query("""
             SELECT a FROM Article a
             WHERE (a.aiSummary IS NULL OR a.aiSummary = '')
+              AND a.summaryStatus IN (:pending, :failed)
               AND a.summaryAttempts < :maxAttempts
               AND (a.summaryNextRetryAt IS NULL OR a.summaryNextRetryAt <= :now)
-              AND (a.summaryClaimUntil IS NULL OR a.summaryClaimUntil <= :now)
+              AND a.summaryClaimUntil IS NULL
             ORDER BY a.fetchedAt ASC, a.id ASC
             """)
     List<Article> findEligibleSummaries(@Param("now") Instant now,
-            @Param("maxAttempts") int maxAttempts, Pageable pageable);
+            @Param("maxAttempts") int maxAttempts,
+            @Param("pending") SummaryStatus pending, @Param("failed") SummaryStatus failed,
+            Pageable pageable);
 
     @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
     @org.springframework.transaction.annotation.Transactional
     @Query("""
             UPDATE Article a SET a.summaryClaimUntil = :until,
+                   a.summaryClaimId = :claimId,
                    a.summaryAttempts = a.summaryAttempts + 1,
                    a.rowVersion = a.rowVersion + 1
             WHERE a.id = :id AND (a.aiSummary IS NULL OR a.aiSummary = '')
+              AND a.summaryStatus IN (:pending, :failed)
               AND a.summaryAttempts < :maxAttempts
               AND (a.summaryNextRetryAt IS NULL OR a.summaryNextRetryAt <= :now)
-              AND (a.summaryClaimUntil IS NULL OR a.summaryClaimUntil <= :now)
+              AND a.summaryClaimUntil IS NULL
             """)
     int claimSummary(@Param("id") Long id, @Param("now") Instant now,
-                     @Param("until") Instant until, @Param("maxAttempts") int maxAttempts);
+                     @Param("until") Instant until, @Param("maxAttempts") int maxAttempts,
+                     @Param("claimId") String claimId, @Param("pending") SummaryStatus pending,
+                     @Param("failed") SummaryStatus failed);
+
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""
+            UPDATE Article a SET a.summaryStatus = :uncertain, a.summaryClaimUntil = NULL,
+                a.summaryNextRetryAt = NULL, a.summaryLastError = 'Expired claim; outcome not confirmed',
+                a.rowVersion = a.rowVersion + 1
+            WHERE (a.aiSummary IS NULL OR a.aiSummary = '')
+                AND a.summaryClaimUntil IS NOT NULL AND a.summaryClaimUntil <= :now
+            """)
+    int reconcileExpiredClaims(@Param("now") Instant now, @Param("uncertain") SummaryStatus uncertain);
 
 
     /**
@@ -133,8 +166,8 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
             + RANGE + " AND TRIM(t) <> '' GROUP BY LOWER(TRIM(t)) ORDER BY COUNT(DISTINCT a.id) DESC, LOWER(TRIM(t)) ASC")
     List<DigestCount> digestTags(@Param("start") Instant start, @Param("end") Instant end, Pageable pageable);
 
-    @Query("SELECT a.source.name AS label, COUNT(a) AS count FROM Article a WHERE " + RANGE
-            + " GROUP BY a.source.name ORDER BY COUNT(a) DESC, a.source.name ASC")
+    @Query("SELECT a.sourceNameAtFetch AS label, COUNT(a) AS count FROM Article a WHERE " + RANGE
+            + " GROUP BY a.sourceNameAtFetch ORDER BY COUNT(a) DESC, a.sourceNameAtFetch ASC")
     List<DigestCount> digestSources(@Param("start") Instant start, @Param("end") Instant end, Pageable pageable);
 
     interface DigestCount {
@@ -160,6 +193,12 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
             FROM Article a
             """)
     EnrichmentTotals enrichmentTotals();
+
+    @Query(value = """
+            SELECT COALESCE(SUM(e.previous_attempts),0) FROM summary_recovery_event e
+            JOIN article a ON a.id=e.article_id
+            """, nativeQuery = true)
+    long recoveredAttemptTotal();
 
     interface StatusCount {
         SummaryStatus getStatus();

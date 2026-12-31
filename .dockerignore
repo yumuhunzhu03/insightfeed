@@ -8,3 +8,6 @@ backups/
 *.sql.gz
 *.log
 .idea/
+
+# Vendor RPMs belong only to the separate MySQL build context.
+deploy/mysql/patches/**/*.rpm

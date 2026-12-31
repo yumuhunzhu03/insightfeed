@@ -90,13 +90,17 @@ public class FeedUrlValidator {
     /** Resolve once; the production HTTP transport uses these exact validated addresses. */
     record ValidatedTarget(URI uri, InetAddress[] addresses) {}
     ValidatedTarget resolveTarget(URI uri) throws IOException {
+        return resolveTarget(uri, properties.connectTimeoutMs());
+    }
+    ValidatedTarget resolveTarget(URI uri, long remainingMillis) throws IOException {
+        if (remainingMillis <= 0) throw new IOException("Feed download deadline exceeded");
         checkSyntax(uri);
         String host = uri.getHost();
         boolean literal = checkLiteralAddress(host);
         InetAddress[] addresses;
         try {
             addresses = literal ? new InetAddress[]{InetAddress.getByName(normalizeHost(host))}
-                    : resolveWithinDeadline(host);
+                    : resolveWithinDeadline(host, Math.min(remainingMillis, properties.connectTimeoutMs()));
         } catch (UnknownHostException e) {
             throw new IOException("Feed host could not be resolved", e);
         }
@@ -110,13 +114,13 @@ public class FeedUrlValidator {
         return new ValidatedTarget(uri, addresses.clone());
     }
 
-    private InetAddress[] resolveWithinDeadline(String host) throws IOException {
+    private InetAddress[] resolveWithinDeadline(String host, long timeoutMillis) throws IOException {
         java.util.concurrent.Future<InetAddress[]> task;
         try { task = DNS_POOL.submit(() -> resolver.resolve(host)); }
         catch (java.util.concurrent.RejectedExecutionException busy) {
             throw new IOException("DNS lookup capacity exhausted");
         }
-        try { return task.get(properties.connectTimeoutMs(), java.util.concurrent.TimeUnit.MILLISECONDS); }
+        try { return task.get(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS); }
         catch (java.util.concurrent.TimeoutException timeout) { throw new IOException("Feed DNS lookup timed out"); }
         catch (java.util.concurrent.ExecutionException failed) { throw new IOException("Feed host could not be resolved"); }
         catch (InterruptedException interrupted) {
